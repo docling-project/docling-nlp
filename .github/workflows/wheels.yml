@@ -205,7 +205,7 @@ jobs:
           CIBW_ENVIRONMENT_PASS_LINUX: "BUILD_THREADS"
           BUILD_THREADS: "8"
         run: |
-          uv sync --no-default-groups --no-install-project --group build
+          uv sync --only-group build
           rm -rf ./build
           PY_CACHE_TAG=$(uv run python -c 'import sys;print(sys.implementation.cache_tag)')
           echo "Building cp: ${{ env.python_cp_version }}"
