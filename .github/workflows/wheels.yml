@@ -65,6 +65,10 @@ jobs:
             platform: "linux"
             platform_id: "manylinux_aarch64"
 
+          - name: "ubuntu-24.04-riscv"
+            platform: "linux"
+            platform_id: "manylinux_riscv64"
+
           - name: "macos-14"
             platform: "macos"
             min_macos_version: "14"
@@ -96,6 +100,13 @@ jobs:
               name: "windows-11-arm"
               platform: "windows"
               platform_id: "win_arm64"
+          # pyproject.toml pins cibuildwheel<3.0.0 on Python 3.10, which lacks
+          # manylinux_riscv64 support; riscv64 wheels start at Python 3.11.
+          - python-version: "3.10"
+            os:
+              name: "ubuntu-24.04-riscv"
+              platform: "linux"
+              platform_id: "manylinux_riscv64"
 
     steps:
       - name: Checkout
@@ -182,7 +193,7 @@ jobs:
           mkdir -p ./dist
           cp wheelhouse/*.whl ./dist/
 
-      # No QEMU step: both linux runners are native for their own arch, and
+      # No QEMU step: all linux runners are native for their own arch, and
       # CIBW_BUILD below pins each job to exactly one build identifier.
 
       - name: Build wheels [linux]
