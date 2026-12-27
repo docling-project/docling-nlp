@@ -32,7 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Install uv and set the python version
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
       - name: Build sdist
         run: |
           uv build --sdist
@@ -65,6 +65,10 @@ jobs:
             platform: "linux"
             platform_id: "manylinux_aarch64"
 
+          - name: "ubuntu-24.04-riscv"
+            platform: "linux"
+            platform_id: "manylinux_riscv64"
+
           - name: "macos-14"
             platform: "macos"
             min_macos_version: "14"
@@ -96,13 +100,20 @@ jobs:
               name: "windows-11-arm"
               platform: "windows"
               platform_id: "win_arm64"
+          # pyproject.toml pins cibuildwheel<3.0.0 on Python 3.10, which lacks
+          # manylinux_riscv64 support; riscv64 wheels start at Python 3.11.
+          - python-version: "3.10"
+            os:
+              name: "ubuntu-24.04-riscv"
+              platform: "linux"
+              platform_id: "manylinux_riscv64"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install uv and set the python version
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
         id: py
         with:
           python-version: ${{ matrix.python-version }}
@@ -182,7 +193,7 @@ jobs:
           mkdir -p ./dist
           cp wheelhouse/*.whl ./dist/
 
-      # No QEMU step: both linux runners are native for their own arch, and
+      # No QEMU step: all linux runners are native for their own arch, and
       # CIBW_BUILD below pins each job to exactly one build identifier.
 
       - name: Build wheels [linux]
@@ -205,7 +216,7 @@ jobs:
           CIBW_ENVIRONMENT_PASS_LINUX: "BUILD_THREADS"
           BUILD_THREADS: "8"
         run: |
-          uv sync --no-default-groups --no-install-project --group build
+          uv sync --only-group build
           rm -rf ./build
           PY_CACHE_TAG=$(uv run python -c 'import sys;print(sys.implementation.cache_tag)')
           echo "Building cp: ${{ env.python_cp_version }}"
