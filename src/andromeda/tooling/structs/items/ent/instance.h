@@ -118,6 +118,13 @@ namespace andromeda
 
     bool is_wtok_range_match() { return wtok_range_match; }
 
+    static bool matches_word_tokens(const std::vector<word_token>& tokens,
+                                    range_type words, range_type bytes)
+    {
+      return words[0]<words[1] and words[1]<=tokens.size() and
+        tokens[words[0]].get_rng(0)==bytes[0] and tokens[words[1]-1].get_rng(1)==bytes[1];
+    }
+
     bool verify_wtok_range_match(std::vector<word_token>& wtokens);
 
     std::size_t char_len() { return (char_range[1]-char_range[0]);}
@@ -422,16 +429,7 @@ namespace andromeda
   // do the char-ranges line up with the word-ranges ...
   bool base_instance::verify_wtok_range_match(std::vector<word_token>& word_tokens)
   {
-    if(wtok_range[0]==wtok_range[1] or wtok_range[1]==0)
-      {
-        wtok_range_match = false;
-        return wtok_range_match;
-      }
-
-    wtok_range_match =
-      ((word_tokens.at(wtok_range[0]-0).get_rng(0)==char_range[0]) and
-       (word_tokens.at(wtok_range[1]-1).get_rng(1)==char_range[1]) );
-
+    wtok_range_match = matches_word_tokens(word_tokens, wtok_range, char_range);
     return wtok_range_match;
   }
 

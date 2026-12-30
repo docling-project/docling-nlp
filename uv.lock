@@ -773,15 +773,15 @@ wheels = [
 
 [[package]]
 name = "doclang"
-version = "0.7.3"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/3a/005e4856ad8e9b9879414a4df4dbc56dc3663b96f9d8c920ef210e8931cf/doclang-0.7.3.tar.gz", hash = "sha256:ca50615357e46ebf9597bb9065b9112367103ec24bd539f8ae12649224cf50b0", size = 31569, upload-time = "2026-07-15T08:11:02.917Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/01/ee2a284f60468dcf988c114fbf8dfcce0e3de4461f91fd139a9c8214409c/doclang-0.11.0.tar.gz", hash = "sha256:f360ef8433e789d393d0bcdd731c9bef0c74a80518cb6321aaf7bb7142a727a4", size = 116612, upload-time = "2026-12-04T15:21:44.958Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a5/81/334ccc0f0cd7c3d75996b6b596e7f4c62c4c46a0ca042003315c28170159/doclang-0.7.3-py3-none-any.whl", hash = "sha256:9440c4ca9f7e061a7b8d33bdf15b1029be69a4c13cd8952dd6ce541884e4c685", size = 32267, upload-time = "2026-07-15T08:11:01.977Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/24/3aa477b6eb4061dd6c94e13eec0dd219b41e12d20830fed7c3a51bade90a/doclang-0.11.0-py3-none-any.whl", hash = "sha256:5ed135da821d9a238debd564135995f357c4f7be767dc0b71f36329ba272c5d5", size = 127742, upload-time = "2026-12-04T15:21:43.478Z" },
 ]
 
 [[package]]
@@ -798,7 +798,7 @@ wheels = [
 
 [[package]]
 name = "docling-core"
-version = "2.96.1"
+version = "2.110.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "defusedxml" },
@@ -816,9 +816,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/66/28/772135dd81a6e0d1a3ef8ebf28896a2e342d637e2374b8dced00a34369e0/docling_core-2.96.1.tar.gz", hash = "sha256:1d33be46d1a284585df0b8f57f5cd815d85126b5a81c3310e84238b6c8889ce7", size = 377852, upload-time = "2026-09-15T07:32:57.824Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/27/59959b664299680ed8d8e1f7291a815cd23b899a2b3eb0fb9710e8af552b/docling_core-2.110.0.tar.gz", hash = "sha256:3b3f0862d40e1621c50e2294fcdc439f7cd1360798745ba2582a6b5176973f8d", size = 560836, upload-time = "2026-12-07T17:07:37.792Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/f0/ee691277477dbbf3e25a046a97a96bee1ea7cdddf0f4b9cb8cf0770a19dd/docling_core-2.96.1-py3-none-any.whl", hash = "sha256:17ed0c525a0c364ed6ff6cab09e817fcff5142dca9c113ed0f61b4f23a278852", size = 302945, upload-time = "2026-09-15T07:32:55.996Z" },
+    { url = "https://files.pythonhosted.org/packages/94/77/23a7aef16a395c8811e07d5130bdbe4c87ad46939ae217850d8bdd3f31b3/docling_core-2.110.0-py3-none-any.whl", hash = "sha256:2f16100582f6abc4d8407acb8101471223288c6f3a2730f507ef529d2e4136b8", size = 371855, upload-time = "2026-12-07T17:07:36.19Z" },
 ]
 
 [package.optional-dependencies]
@@ -917,6 +917,7 @@ build = [
     { name = "cibuildwheel", version = "2.23.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "cibuildwheel", version = "3.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "delocate" },
+    { name = "nanobind" },
     { name = "pybind11" },
     { name = "wheel" },
 ]
@@ -935,9 +936,9 @@ test = [
 requires-dist = [
     { name = "docling", marker = "extra == 'all'", specifier = ">=2.126.0,<3.0.0" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.126.0,<3.0.0" },
-    { name = "docling-core", specifier = ">=2.0,<3.0" },
-    { name = "docling-core", marker = "extra == 'all'", specifier = ">=2.96.1,<3.0" },
-    { name = "docling-core", marker = "extra == 'docling'", specifier = ">=2.0,<3.0" },
+    { name = "docling-core", specifier = ">=2.110.0,<3.0" },
+    { name = "docling-core", marker = "extra == 'all'", specifier = ">=2.110.0,<3.0" },
+    { name = "docling-core", marker = "extra == 'docling'", specifier = ">=2.110.0,<3.0" },
     { name = "huggingface-hub", specifier = ">=1.28.0,<2.0.0" },
     { name = "huggingface-hub", marker = "extra == 'all'", specifier = ">=1.28.0,<2.0.0" },
     { name = "huggingface-hub", marker = "extra == 'utils'", specifier = ">=1.28.0,<2.0.0" },
@@ -978,6 +979,7 @@ build = [
     { name = "cibuildwheel", marker = "python_full_version < '3.11'", specifier = ">=2.19.2,<3.0.0" },
     { name = "cibuildwheel", marker = "python_full_version >= '3.11'", specifier = ">=2.19.2,<4.0.0" },
     { name = "delocate", specifier = ">=0.11.0,<1.0.0" },
+    { name = "nanobind", specifier = "==3.1.0" },
     { name = "pybind11", specifier = ">=2.13.1" },
     { name = "wheel", specifier = ">=0.43.0,<1.0.0" },
 ]
@@ -2242,6 +2244,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a2/6e/371856a3fb9d31ca8dac321cda606860fa4548858c0cc45d9d1d4ca2628b/mypy_extensions-1.1.0.tar.gz", hash = "sha256:52e68efc3284861e772bbcd66823fde5ae21fd2fdb51c62a211403730b916558", size = 6343, upload-time = "2025-04-22T14:54:24.164Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/79/7b/2c79738432f5c924bef5071f933bcc9efd0473bac3b4aa584a6f7c1c8df8/mypy_extensions-1.1.0-py3-none-any.whl", hash = "sha256:1be4cccdb0f2482337c4743e60421de3a356cd97508abadd57d47403e94f5505", size = 4963, upload-time = "2025-04-22T14:54:22.983Z" },
+]
+
+[[package]]
+name = "nanobind"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/1f/e28fae715401e8f57400e72aeaff4fde12046d31828164f34f61f0816da8/nanobind-3.1.0.tar.gz", hash = "sha256:6661e3dc1434d78781ccf7913442d90361dab395c3424efadb63bbb6ddea7ea3", size = 1145390, upload-time = "2026-09-18T15:59:42.726Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/36/c1/6fd56f7a02a478d54a1a3e6000eccd34b446b1c45cbf0d002fe5d2937126/nanobind-3.1.0-py3-none-any.whl", hash = "sha256:96984dbe8154ffb86e653b1b60aaeed6985c710c5e75ad0279eb87943c66292d", size = 316917, upload-time = "2026-09-18T15:59:37.796Z" },
 ]
 
 [[package]]

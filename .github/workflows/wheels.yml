@@ -199,6 +199,7 @@ jobs:
           # env vars do not cross into the manylinux container; CIBW_ENVIRONMENT does
           CIBW_ENVIRONMENT: "CMAKE_POLICY_VERSION_MINIMUM=3.5"
           # belt-and-braces: never ship a host-generated cmake cache into /project
+          CIBW_BEFORE_ALL_LINUX: "yum install -y libxml2-devel"
           CIBW_BEFORE_BUILD: "rm -rf /project/build"
           # without this BUILD_THREADS never reaches the container and the build
           # falls back to local_build.py's default of 4
@@ -235,6 +236,7 @@ jobs:
           install: >
             mingw-w64-x86_64-toolchain
             mingw-w64-x86_64-gcc-libs
+            mingw-w64-x86_64-libxml2
 
       - name: Set up external-libs [windows amd64]
         if: ${{matrix.os.platform_id == 'win_amd64'}}
@@ -262,6 +264,9 @@ jobs:
               # There is no MinGW aarch64 toolchain on the runner, so arm64 goes
               # through MSVC. -A ARM64 selects the target platform for the
               # Visual Studio generator; local_build.py forwards both.
+              vcpkg install 'libxml2[core]:arm64-windows'
+              Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+              Add-Content -Path $env:GITHUB_PATH -Value "$env:VCPKG_INSTALLATION_ROOT/installed/arm64-windows/bin"
               Add-Content -Path $env:GITHUB_ENV -Value "CIBW_ARCHS=ARM64"
               Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=Visual Studio 17 2022"
               Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_ARGS=-A ARM64"
@@ -277,6 +282,8 @@ jobs:
         if: ${{ matrix.os.platform == 'windows' }}
         env:
           CIBW_PLATFORM: windows
+          CIBW_BEFORE_BUILD_WINDOWS: "python -m pip install delvewheel"
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "python -m delvewheel repair --ignore-existing -w {dest_dir} {wheel}"
           CIBW_BUILD_VERBOSITY: 3
           CIBW_BUILD: ${{ env.python_cp_version }}-${{ matrix.os.platform_id }}
           CIBW_SKIP: "pp*"
@@ -321,7 +328,7 @@ jobs:
           # installed wheel and this check could never fail.
           if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
           PY_ABS="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")"
-          (cd "${RUNNER_TEMP}" && "$PY_ABS" -c "from docling_nlp import andromeda_glm; print('imported from', andromeda_glm.__file__)")
+          (cd "${RUNNER_TEMP}" && "$PY_ABS" -c "from docling_nlp import andromeda_glm, andromeda_doclang; print('imported from', andromeda_glm.__file__)")
           # pytest does not put cwd on sys.path, so this exercises the wheel
           uv run --no-sync pytest ./tests/test_glm.py -v
 

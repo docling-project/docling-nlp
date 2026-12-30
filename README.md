@@ -172,52 +172,48 @@ for that. To install all the dependent python packages and get the python bindin
 uv sync --all-extras
 ```
 
-### CXX compilation
+### C++ compilation
 
-To compile from scratch, simply run the following command in the `docling-nlp` root folder to
-create the `build` directory,
-
-```sh
-cmake -B ./build; 
-```
-
-Next, compile the code from scratch,
+The build needs CMake 3.21 or newer, C++20 and the LibXml2 development
+headers. It pins the DocLang SDK and native Python binding to
+[PR #189](https://github.com/doclang-project/doclang/pull/189). To use a local
+checkout of that revision, set
+`CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_DOCLANG=$PWD/.references/doclang"`
+before running the build.
 
 ```sh
-cmake --build ./build -j
+uv sync --group build --no-install-project
+.venv/bin/python local_build.py
+ctest --test-dir build --output-on-failure
 ```
 
 ## Run using the Python Interface
 
-### NLP and GLM examples
+### Document annotations
 
-The Python interface supports text, structured subject APIs, and direct DocLang
-archive access:
+Use the native document for traversal, queries and archive I/O. A runner
+can reuse its models across multiple documents.
 
 ```python
-from docling_nlp.andromeda_doclang import DocLangXDocument
+from docling_nlp.andromeda_doclang import DoclangXDocument, DocLangXNlp, token_ranges
 
-doc = DocLangXDocument()
-doc.read("document.dclx")
-doc.apply_nlp("language;term")
-doc.write("document.nlp.dclx")
+doc = DoclangXDocument()
+if not doc.read("document.dclx"):
+    raise ValueError(doc.last_error())
+nlp = DocLangXNlp("language;term")
+if not nlp.apply(doc):
+    raise RuntimeError(nlp.last_error())
 
-properties = doc.properties()
-entities = doc.entities()
-instances = doc.instances()
-relations = doc.relations()
+mentions = doc.query_instances(type="term")
+for row, span in zip(mentions, token_ranges(doc, mentions), strict=True):
+    print(row["xpath"], row["original"], span["wtok_i"], span["wtok_j"])
 
-terms = doc.query_entities(type="term")
-term_mentions = doc.query_instances(type="term")
-contains_relations = doc.query_relations(name="contains")
-
-entity_hash = DocLangXDocument.hash("Western Europe")
-mentions = doc.query_instances(entity_hash=entity_hash)
-xpaths = mentions["subj_path"].unique().tolist()
+if not doc.write("document.nlp.dclx"):
+    raise OSError(doc.last_error())
 ```
 
-The legacy Deep Search document JSON workflow has been removed from the
-supported examples.
+See the [DocLang document guide](docs/doclang-document-model.md) for UTF-8
+offsets, the DataFrame compatibility view and conversion of older archives.
 
 ## Run using CXX executables
 

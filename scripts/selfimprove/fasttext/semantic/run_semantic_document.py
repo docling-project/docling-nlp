@@ -9,9 +9,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from docling_nlp.andromeda_doclang import DocLangXDocument
 from tabulate import tabulate
 
+from docling_nlp.andromeda_doclang import DoclangXDocument
 from docling_nlp.nlp_utils import init_nlp_model
 
 LOG = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def convert_pdf(source: Path, destination: Path) -> Path:
 
 
 def read_dclx_text_items(path: Path) -> list[tuple[str, str]]:
-    document = DocLangXDocument()
+    document = DoclangXDocument()
     if not document.read(str(path)):
         raise RuntimeError(
             f"could not read DCLX document {path}: {document.last_error()}"

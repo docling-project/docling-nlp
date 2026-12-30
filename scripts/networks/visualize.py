@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from docling_nlp.andromeda_doclang import DocLangXDocument
+
+from docling_nlp.andromeda_doclang import DoclangXDocument, DocLangXNlp, hierarchy
 
 DEFAULT_MODELS = "language;term"
 
@@ -97,22 +98,25 @@ def require_graph_libraries(show_browser: bool) -> Any:
     return nx
 
 
-def read_document(path: Path, models: str, write_annotated: bool) -> DocLangXDocument:
-    doc = DocLangXDocument()
+def read_document(path: Path, models: str, write_annotated: bool) -> DoclangXDocument:
+    doc = DoclangXDocument()
     if not doc.read(str(path)):
         raise RuntimeError(f"could not read {path}: {doc.last_error()}")
 
     if not doc.has_annotations():
-        if not doc.apply_nlp(models, progress_every=0):
-            raise RuntimeError(f"could not annotate {path}: {doc.last_error()}")
+        runner = DocLangXNlp(models)
+        if not runner.apply(doc, progress_every=0):
+            raise RuntimeError(f"could not annotate {path}: {runner.last_error()}")
         if write_annotated and not doc.write(str(path)):
             raise RuntimeError(f"could not write annotated {path}: {doc.last_error()}")
 
     return doc
 
 
-def term_entities(doc: DocLangXDocument, min_count: int, include_derived: bool) -> pd.DataFrame:
-    entities = doc.query_entities(type="term", min_count=min_count)
+def term_entities(
+    doc: DoclangXDocument, min_count: int, include_derived: bool
+) -> pd.DataFrame:
+    entities = pd.DataFrame(hierarchy(doc, type="term", min_count=min_count))
     if not include_derived and "entity_kind" in entities:
         entities = entities[entities["entity_kind"] == "exact"]
     return entities.copy()
@@ -123,14 +127,14 @@ def top_entity_hashes(entities: pd.DataFrame, top_n: int) -> set[int] | None:
         return None
 
     top = entities.sort_values(["count", "name"], ascending=[False, True]).head(top_n)
-    return {int(value) for value in top["hash"].tolist()}
+    return {int(value) for value in top["ehash"].tolist()}
 
 
 def add_entity_nodes(graph: Any, entities: pd.DataFrame, doc_path: Path) -> set[int]:
     hashes: set[int] = set()
 
     for row in entities.itertuples(index=False):
-        entity_hash = int(row.hash)
+        entity_hash = int(row.ehash)
         hashes.add(entity_hash)
 
         if graph.has_node(entity_hash):
@@ -154,7 +158,9 @@ def add_entity_nodes(graph: Any, entities: pd.DataFrame, doc_path: Path) -> set[
     return hashes
 
 
-def add_or_update_edge(graph: Any, source: int, target: int, kind: str, label: str) -> None:
+def add_or_update_edge(
+    graph: Any, source: int, target: int, kind: str, label: str
+) -> None:
     if source == target:
         return
 
@@ -169,28 +175,26 @@ def add_or_update_edge(graph: Any, source: int, target: int, kind: str, label: s
     graph.add_edge(u, v, weight=1, kinds={kind}, labels={label} if label else set())
 
 
-def add_relation_edges(graph: Any, doc: DocLangXDocument, allowed_hashes: set[int]) -> None:
-    relations = doc.relations()
-    if relations.empty:
-        return
-
-    for row in relations.itertuples(index=False):
-        source = DocLangXDocument.hash(str(row.name_i))
-        target = DocLangXDocument.hash(str(row.name_j))
-        if source not in allowed_hashes or target not in allowed_hashes:
-            continue
-        add_or_update_edge(graph, source, target, "relation", str(row.name))
+def add_relation_edges(
+    graph: Any, doc: DoclangXDocument, allowed_hashes: set[int]
+) -> None:
+    mentions = {r["ihash"]: r["ehash"] for r in doc.instances()}
+    for row in doc.relations():
+        source = mentions.get(row["hash_i"], row["hash_i"])
+        target = mentions.get(row["hash_j"], row["hash_j"])
+        if source in allowed_hashes and target in allowed_hashes:
+            add_or_update_edge(graph, source, target, "relation", row["name"])
 
 
-def add_cooccurrence_edges(graph: Any, doc: DocLangXDocument, allowed_hashes: set[int]) -> None:
-    instances = doc.query_instances(type="term")
-    if instances.empty:
-        return
-
-    instances = instances[instances["hash"].isin(allowed_hashes)]
-    for _, group in instances.groupby("subj_path", dropna=True):
-        hashes = sorted({int(value) for value in group["hash"].tolist()})
-        for source, target in combinations(hashes, 2):
+def add_cooccurrence_edges(
+    graph: Any, doc: DoclangXDocument, allowed_hashes: set[int]
+) -> None:
+    by_path: dict[str, set[int]] = {}
+    for row in doc.query_instances(type="term"):
+        if row["ehash"] in allowed_hashes:
+            by_path.setdefault(row["xpath"], set()).add(row["ehash"])
+    for hashes in by_path.values():
+        for source, target in combinations(sorted(hashes), 2):
             add_or_update_edge(graph, source, target, "cooccurrence", "cooccurs")
 
 
@@ -212,7 +216,7 @@ def build_graph(args: argparse.Namespace) -> Any:
         entities = term_entities(doc, args.min_count, args.include_derived)
         keep_hashes = top_entity_hashes(entities, args.top_n)
         if keep_hashes is not None:
-            entities = entities[entities["hash"].isin(keep_hashes)]
+            entities = entities[entities["ehash"].isin(keep_hashes)]
 
         allowed_hashes = add_entity_nodes(graph, entities, path)
         if not args.no_relations:

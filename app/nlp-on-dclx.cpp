@@ -8,6 +8,7 @@
 
 #include "libraries.h"
 #include "andromeda.h"
+#include "andromeda/nlp/doclang.h"
 
 namespace
 {
@@ -132,7 +133,7 @@ int main(int argc, char *argv[])
       return 2;
     }
 
-  if(andromeda::doclang::reader::detect_format(args.input_path)!=andromeda::doclang::format::dclx)
+  if(args.input_path.extension()!=".dclx")
     {
       LOG_S(ERROR) << "input file must have .dclx extension: " << args.input_path.string();
       return 3;
@@ -144,43 +145,39 @@ int main(int argc, char *argv[])
       std::filesystem::create_directories(output_dir);
     }
 
-  andromeda::doclang::dclx_document doc;
-  if(not andromeda::doclang::reader::read(args.input_path, doc))
+  int stage = 4;
+  try
     {
-      LOG_S(ERROR) << "could not read DocLang archive: " << doc.get_last_error();
-      return 4;
-    }
-  LOG_S(INFO) << "read DocLang archive: " << args.input_path.string();
+      ::doclang::DoclangXDocument doc;
+      doc.read(args.input_path.string());
 
-  std::vector<std::shared_ptr<andromeda::base_nlp_model> > models;
-  if(not andromeda::to_models(args.models, models, true))
+      stage = 5;
+      andromeda::doclang::model_list models;
+      if(not andromeda::to_models(args.models, models, true))
+        {
+          LOG_S(ERROR) << "could not initialise models: " << args.models;
+          return stage;
+        }
+
+      stage = 6;
+      auto count = andromeda::doclang::apply_models(doc, models, args.progress_every);
+      auto report = doc.validate_dclx();
+      if(not report.ok())
+        {
+          LOG_S(ERROR) << report.errors.front().message;
+          return stage;
+        }
+      stage = 7;
+      doc.write(args.output_path.string());
+      auto info = doc.overview();
+      LOG_S(INFO) << "wrote annotated DocLang archive: " << args.output_path.string()
+                  << " text_elements=" << count << " properties=" << info.properties
+                  << " instances=" << info.instances << " relations=" << info.relations;
+      return 0;
+    }
+  catch(const std::exception& error)
     {
-      LOG_S(ERROR) << "could not initialise models: " << args.models;
-      return 5;
+      LOG_S(ERROR) << error.what();
+      return stage;
     }
-
-  andromeda::doclang::nlp_apply_options apply_options;
-  apply_options.document_name = args.input_path.string();
-  apply_options.progress_every = args.progress_every;
-
-  andromeda::doclang::nlp_apply_result apply_result;
-  if(not andromeda::doclang::apply_models(doc, models, apply_options, apply_result))
-    {
-      LOG_S(ERROR) << "could not apply models on DocLang document: " << doc.get_last_error();
-      return 6;
-    }
-
-  if(not andromeda::doclang::writer::write_dclx(args.output_path, doc))
-    {
-      LOG_S(ERROR) << "could not write DocLang archive: " << doc.get_last_error();
-      return 7;
-    }
-
-  LOG_S(INFO) << "wrote annotated DocLang archive: " << args.output_path.string()
-              << " text_elements=" << apply_result.text_elements
-              << " properties=" << doc.get_properties().size()
-              << " instances=" << doc.get_instances().size()
-              << " relations=" << doc.get_relations().size();
-
-  return 0;
 }

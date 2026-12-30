@@ -269,8 +269,8 @@ namespace andromeda
 					    name, orig, 
 					    char_range, ctok_range, wtok_range);
 
-		to_be_deleted.push_back(l+0);
-		to_be_deleted.push_back(l+1);
+		to_be_deleted.push_back(indices.at(l));
+		to_be_deleted.push_back(indices.at(l+1));
 
 		l += 1;
 	      }

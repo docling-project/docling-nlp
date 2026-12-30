@@ -75,8 +75,10 @@ namespace andromeda
     
     bool set_text(const std::string& ctext);
 
+    // Optionally record the source span of each normalized UTF-8 byte.
     bool set_tokens(std::shared_ptr<utils::char_normaliser> char_normaliser,
-                    std::shared_ptr<utils::text_normaliser> text_normaliser);
+                    std::shared_ptr<utils::text_normaliser> text_normaliser,
+                    std::vector<range_type>* source_ranges=nullptr);
     
     bool set(const std::string& ctext,
              std::shared_ptr<utils::char_normaliser> char_normaliser,
@@ -105,9 +107,9 @@ namespace andromeda
     
   private:
 
-    void update_text(std::shared_ptr<utils::text_normaliser> text_normaliser);
-
-    void set_chars(std::shared_ptr<utils::char_normaliser> char_normaliser);
+    void set_chars(std::shared_ptr<utils::char_normaliser> char_normaliser,
+                   const std::vector<std::size_t>& offsets,
+                   std::vector<range_type>* source_ranges);
     void set_tokens();
 
     void contract_char_tokens();
@@ -251,9 +253,20 @@ namespace andromeda
   }
 
   bool text_element::set_tokens(std::shared_ptr<utils::char_normaliser> char_normaliser,
-                                std::shared_ptr<utils::text_normaliser> text_normaliser)
+                                std::shared_ptr<utils::text_normaliser> text_normaliser,
+                                std::vector<range_type>* source_ranges)
   {
-    update_text(text_normaliser);
+    text = orig;
+    std::vector<std::size_t> offsets;
+    if(source_ranges)
+      {
+        source_ranges->clear();
+        source_ranges->reserve(text.size());
+      }
+    if(text_normaliser)
+      {
+        text_normaliser->normalise(text, source_ranges ? &offsets : nullptr);
+      }
 
     auto len = text.size();
 
@@ -264,7 +277,7 @@ namespace andromeda
         return text_valid;
       }
     
-    set_chars(char_normaliser);
+    set_chars(char_normaliser, offsets, source_ranges);
     //LOG_S(INFO) << tabulate(char_tokens);
     
     set_tokens();
@@ -287,17 +300,9 @@ namespace andromeda
     return true;
   }
 
-  void text_element::update_text(std::shared_ptr<utils::text_normaliser> text_normaliser)
-  {
-    this->text = this->orig;
-
-    if(text_normaliser!=NULL)
-      {
-        text_normaliser->normalise(this->text);
-      }
-  }
-
-  void text_element::set_chars(std::shared_ptr<utils::char_normaliser> char_normaliser)
+  void text_element::set_chars(std::shared_ptr<utils::char_normaliser> char_normaliser,
+                              const std::vector<std::size_t>& offsets,
+                              std::vector<range_type>* source_ranges)
   {
     char_tokens={};
 
@@ -307,6 +312,7 @@ namespace andromeda
     auto itr = start;
     while(itr!=end)
       {
+        const std::size_t begin = itr-start;
         uint32_t c = utf8::next(itr, end);
 
         std::string orig_str="";
@@ -314,8 +320,12 @@ namespace andromeda
 
         if(char_tokens.size()>0 and char_tokens.back().get_norm()=="\\" and (9<=c and c<=10))
           {
-            //skip = true;
+            if(source_ranges)
+              {
+                source_ranges->pop_back(); // remove the escaped backslash
+              }
             char_tokens.pop_back();
+            continue;
           }
         else if(char_normaliser!=NULL)
           {
@@ -325,6 +335,14 @@ namespace andromeda
         else
           {
             char_tokens.emplace_back(c, orig_str, orig_str);
+          }
+
+        if(source_ranges)
+          {
+            const std::size_t finish = itr-start;
+            const range_type span = {offsets.empty() ? begin : offsets.at(begin),
+                                     offsets.empty() ? finish : offsets.at(finish)};
+            source_ranges->insert(source_ranges->end(), char_tokens.back().len(), span);
           }
       }
 

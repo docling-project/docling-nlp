@@ -39,7 +39,8 @@ namespace andromeda
     bool set_data(const nlohmann::json& item);
 
     bool set_tokens(std::shared_ptr<utils::char_normaliser> char_normaliser,
-                    std::shared_ptr<utils::text_normaliser> text_normaliser);
+                    std::shared_ptr<utils::text_normaliser> text_normaliser,
+                    std::vector<base_types::range_type>* source_ranges=nullptr);
 
     bool set(const std::string& ctext,
              std::shared_ptr<utils::char_normaliser> char_normaliser,
@@ -215,9 +216,10 @@ namespace andromeda
   }
 
   bool subject<TEXT>::set_tokens(std::shared_ptr<utils::char_normaliser> char_normaliser,
-                                 std::shared_ptr<utils::text_normaliser> text_normaliser)
+                                 std::shared_ptr<utils::text_normaliser> text_normaliser,
+                                 std::vector<base_types::range_type>* source_ranges)
   {
-    return text_element::set_tokens(char_normaliser, text_normaliser);
+    return text_element::set_tokens(char_normaliser, text_normaliser, source_ranges);
   }
 
   bool subject<TEXT>::set(const std::string& ctext,
