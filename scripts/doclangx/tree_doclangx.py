@@ -10,10 +10,11 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from docling_core.types.doc import DoclingDocument
-from docling_nlp.andromeda_doclang import DocLangXDocument
 from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
+
+from docling_nlp.andromeda_doclang import DoclangXDocument
 
 LIBRARY = Path(__file__).resolve().parents[2] / "artifacts" / "library"
 METADATA = {"location", "layer", "src", "fcel", "lcel", "nl", "ched", "marker"}
@@ -70,7 +71,7 @@ def resolve_input(source: str) -> tuple[Path, bool]:
     return convert(str(path)), True
 
 
-def iter_content(document: DocLangXDocument, parent_xpath: str | None = None):
+def iter_content(document: DoclangXDocument, parent_xpath: str | None = None):
     """Yield native items recursively, retaining their native XPaths."""
     for xpath, item, page_no, bbox in document.iterate_items(xpath=parent_xpath):
         if item["name"] in METADATA:
@@ -96,7 +97,7 @@ def label(xpath: str, item: dict) -> Text:
     return result
 
 
-def build_tree(path: Path, document: DocLangXDocument) -> Tree:
+def build_tree(path: Path, document: DoclangXDocument) -> Tree:
     tree = Tree(Text(path.name, style="bold"))
     root_xpath = "/doclang[1]"
     nodes: dict[str, Tree] = {root_xpath: tree}
@@ -140,7 +141,7 @@ def main() -> None:
             docling_document = DoclingDocument.load_from_doclang_archive(path)
             docling_document.save_as_json(json_path)
 
-        document = DocLangXDocument()
+        document = DoclangXDocument()
         if not document.read(str(path)):
             raise RuntimeError(f"could not read {path}: {document.last_error()}")
         tree = build_tree(path, document)

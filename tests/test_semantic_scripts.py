@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-SCRIPT_DIR = ROOT / "scripts/selfimprove/semantic"
+SCRIPT_DIR = ROOT / "scripts/selfimprove/fasttext/semantic"
 
 
 def load_script(name: str):
@@ -168,7 +168,7 @@ def test_input_texts_ignores_blank_stdin_lines():
 
 def test_document_runner_round_trips_text_items_with_xpaths(tmp_path: Path):
     path = tmp_path / "document.dclx"
-    document = document_runner.DocLangXDocument()
+    document = document_runner.DoclangXDocument()
     assert document.read_xml(
         '<doclang version="0.7">'
         "<text>First item</text>"

@@ -619,7 +619,7 @@ def write_dclx(
 ) -> None:
     """Store Docling layout text and its provenance in a project-native DCLX archive."""
 
-    from docling_nlp.andromeda_doclang import DocLangXDocument
+    from docling_nlp.andromeda_doclang import DoclangXDocument
 
     root = ElementTree.Element(
         "doclang",
@@ -638,7 +638,7 @@ def write_dclx(
             attributes["layout-label"] = layout
         element = ElementTree.SubElement(root, "text", attributes)
         element.text = item_text
-    dclx = DocLangXDocument()
+    dclx = DoclangXDocument()
     if not dclx.read_xml(ElementTree.tostring(root, encoding="unicode")):
         raise RuntimeError(
             f"could not create DCLX document for {source_path}: {dclx.last_error()}"
@@ -652,9 +652,9 @@ def write_dclx(
 def dclx_text_items(path: Path) -> list[tuple[str, int | None, str | None]]:
     """Read direct candidate items from DCLX using its native iterator."""
 
-    from docling_nlp.andromeda_doclang import DocLangXDocument
+    from docling_nlp.andromeda_doclang import DoclangXDocument
 
-    dclx = DocLangXDocument()
+    dclx = DoclangXDocument()
     if not dclx.read(str(path)):
         raise RuntimeError(f"could not read DCLX document: {path}")
     try:

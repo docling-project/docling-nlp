@@ -3,6 +3,8 @@
 #ifndef ANDROMEDA_UTILS_TEXT_NORMALISER_H_
 #define ANDROMEDA_UTILS_TEXT_NORMALISER_H_
 
+#include <numeric>
+
 namespace andromeda
 {
   namespace utils
@@ -14,15 +16,14 @@ namespace andromeda
       text_normaliser(bool verbose);
       ~text_normaliser();
 
-      void normalise(std::string& text);
+      void normalise(std::string& text, std::vector<std::size_t>* offsets=nullptr);
 
     private:
 
       bool initialise(bool verbose);
 
-      void apply_text_exprs(std::string& text);
-      
-      void apply_latex_chars(std::string& text);
+      void apply_char_exprs(std::string& text, std::vector<pcre2_expr>& exprs,
+                            std::vector<std::size_t>* offsets);
       
       void apply_latex_cmds(std::string& text);
       
@@ -102,63 +103,53 @@ namespace andromeda
       return true;
     }
     
-    void text_normaliser::normalise(std::string& text)
+    void text_normaliser::normalise(std::string& text, std::vector<std::size_t>* offsets)
     {
-      apply_text_exprs(text);
-      
-      apply_latex_chars(text);
+      if(offsets)
+        {
+          offsets->clear();
+        }
+      apply_char_exprs(text, text_exprs, offsets);
+      apply_char_exprs(text, latex_quotes, offsets);
 
+      // Command replacements preserve the byte length and the position of their content.
       apply_latex_cmds(text);
     }
 
-    void text_normaliser::apply_text_exprs(std::string& text)
+    void text_normaliser::apply_char_exprs(std::string& text, std::vector<pcre2_expr>& exprs,
+                                           std::vector<std::size_t>* offsets)
     {
-      for(auto& expr:text_exprs)
+      for(auto& expr:exprs)
         {
           std::vector<pcre2_item> items;
           expr.find_all(text, items);
 
-          for(auto& item:items)
+          // Each expression contracts a decorated letter to a single ASCII byte.
+          // Work backwards so all match positions still refer to the current text.
+          for(auto it=items.rbegin(); it!=items.rend(); ++it)
             {
-              std::string org = item.text;
-              std::string cmd = "";
-
-              for(auto& grp:item.groups)
+              for(const auto& group:it->groups)
                 {
-                  if(grp.group_name=="char")
+                  if(group.group_name!="char")
                     {
-                      cmd = grp.text;
-		    }
-		}
-	      
-	      text = utils::replace(text, org, cmd);
-	    }
-	}
-    }
-    
-    void text_normaliser::apply_latex_chars(std::string& text)
-    {
-      for(auto& expr:latex_quotes)
-        {
-          std::vector<pcre2_item> items;
-          expr.find_all(text, items);
+                      continue;
+                    }
 
-          for(auto& item:items)
-            {
-              std::string org = item.text;
-              std::string cmd = "";
-
-              for(auto& grp:item.groups)
-                {
-                  if(grp.group_name=="char")
+                  const auto [begin, end] = it->rng;
+                  if(offsets)
                     {
-                      cmd = grp.text;
-		    }
-		}
-	      
-	      text = utils::replace(text, org, cmd);
-	    }
-	}      
+                      if(offsets->empty())
+                        {
+                          offsets->resize(text.size()+1);
+                          std::iota(offsets->begin(), offsets->end(), std::size_t{0});
+                        }
+                      offsets->erase(offsets->begin()+begin+1, offsets->begin()+end);
+                    }
+                  text.replace(begin, end-begin, group.text);
+                  break;
+                }
+            }
+        }
     }
     
     void text_normaliser::apply_latex_cmds(std::string& text)

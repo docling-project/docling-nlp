@@ -19,9 +19,8 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
-      # - name: Install dependencies [linux]
-      #   run: sudo apt-get install -y libldap-common
-      #   shell: bash
+      - name: Install DocLang build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libxml2-dev
       - uses: ./.github/actions/setup-uv
         with:
           python-version: ${{ matrix.python-version }}
@@ -45,6 +44,8 @@ jobs:
         run: uv run pre-commit run --all-files
       - name: Testing
         run: |
+          ctest --test-dir build --output-on-failure --no-tests=error
+          uv run pytest ./tests/test_doclang.py ./tests/test_semantic_scripts.py -v
           uv run pytest ./tests/test_structs.py -v
           uv run pytest ./tests/test_nlp.py -v
           uv run pytest ./tests/test_glm.py -v

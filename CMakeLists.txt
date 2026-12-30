@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12..3.26)
+cmake_minimum_required(VERSION 3.21..3.26)
 
 project(andromeda VERSION 1.0.0 LANGUAGES CXX C)
 
@@ -107,7 +107,7 @@ message(STATUS "cxx-standard: " ${CMAKE_CXX_STANDARD})
 option(USE_SYSTEM_DEPS OFF "If enabled, the build will find and link to system dependencies, otherwise they are sourced from the original repos and compiled on the fly.")
 
 if(USE_SYSTEM_DEPS)
-    set(DEPENDENCIES fmt json loguru cxxopts pcre2 fasttext utf8 sentencepiece pugixml miniz)
+    set(DEPENDENCIES fmt json loguru cxxopts pcre2 fasttext utf8 sentencepiece)
 else()
     if(NOT EXISTS ${EXTERNALS_PREFIX_PATH})
         file(MAKE_DIRECTORY ${EXTERNALS_PREFIX_PATH})
@@ -116,7 +116,7 @@ else()
         file(MAKE_DIRECTORY ${EXTERNALS_PREFIX_PATH}/include)
         file(MAKE_DIRECTORY ${EXTERNALS_PREFIX_PATH}/resources)
     endif()
-    set(DEPENDENCIES fmt json loguru cxxopts pcre2 fasttext utf8 sentencepiece sentencepiece_train pugixml miniz)
+    set(DEPENDENCIES fmt json loguru cxxopts pcre2 fasttext utf8 sentencepiece sentencepiece_train)
 endif()
 
 # include dependencies
@@ -128,8 +128,7 @@ include(cmake/extlib_pcre2.cmake)
 include(cmake/extlib_fasttext.cmake)
 include(cmake/extlib_utf8.git.cmake)
 include(cmake/extlib_sentencepiece.cmake)
-include(cmake/extlib_pugixml.cmake)
-include(cmake/extlib_miniz.cmake)
+include(cmake/doclang.cmake)
 
 # ************************
 # *** libraries        ***
@@ -173,7 +172,7 @@ target_link_libraries(glm.exe ${DEPENDENCIES} ${LIB_LINK})
 
 add_dependencies(nlp-on-dclx.exe ${DEPENDENCIES})
 target_include_directories(nlp-on-dclx.exe INTERFACE ${DEPENDENCIES})
-target_link_libraries(nlp-on-dclx.exe ${DEPENDENCIES} ${LIB_LINK})
+target_link_libraries(nlp-on-dclx.exe ${DEPENDENCIES} ${LIB_LINK} Doclang::sdk)
 
 # **********************
 # ***  Libraries     ***
@@ -200,7 +199,7 @@ find_package(pybind11 CONFIG REQUIRED)
 
 pybind11_add_module(andromeda_structs "${TOPLEVEL_PREFIX_PATH}/app/pybind_structs.cpp")
 pybind11_add_module(andromeda_nlp "${TOPLEVEL_PREFIX_PATH}/app/pybind_nlp.cpp")
-pybind11_add_module(andromeda_doclang "${TOPLEVEL_PREFIX_PATH}/app/pybind_doclang.cpp")
+nanobind_add_module(_runner "${TOPLEVEL_PREFIX_PATH}/app/pybind_doclang.cpp")
 pybind11_add_module(andromeda_glm "${TOPLEVEL_PREFIX_PATH}/app/pybind_glm.cpp")
 
 add_dependencies(andromeda_structs nlp)
@@ -213,10 +212,11 @@ target_include_directories(andromeda_nlp INTERFACE ${DEPENDENCIES})
 target_compile_definitions(andromeda_nlp PRIVATE VERSION_INFO=${CMAKE_PROJECT_VERSION})
 target_link_libraries(andromeda_nlp PRIVATE nlp)
 
-add_dependencies(andromeda_doclang nlp)
-target_include_directories(andromeda_doclang INTERFACE ${DEPENDENCIES})
-target_compile_definitions(andromeda_doclang PRIVATE VERSION_INFO=${CMAKE_PROJECT_VERSION})
-target_link_libraries(andromeda_doclang PRIVATE nlp)
+target_link_libraries(_runner PRIVATE nlp Doclang::sdk)
+if(ANDROMEDA_BUNDLE_DOCLANG)
+    add_dependencies(_runner _native)
+endif()
+set_target_properties(_runner PROPERTIES INSTALL_RPATH "${DOCLANG_RPATH}")
 
 add_dependencies(andromeda_glm glm)
 target_include_directories(andromeda_glm INTERFACE ${DEPENDENCIES})
@@ -231,7 +231,7 @@ target_link_libraries(andromeda_glm PRIVATE glm)
 
 install(TARGETS andromeda_structs DESTINATION "${TOPLEVEL_PREFIX_PATH}/docling_nlp")
 install(TARGETS andromeda_nlp DESTINATION "${TOPLEVEL_PREFIX_PATH}/docling_nlp")
-install(TARGETS andromeda_doclang DESTINATION "${TOPLEVEL_PREFIX_PATH}/docling_nlp")
+install(TARGETS _runner DESTINATION "${DOCLANG_PACKAGE}")
 install(TARGETS andromeda_glm DESTINATION "${TOPLEVEL_PREFIX_PATH}/docling_nlp")
 
 # *****************
@@ -241,24 +241,17 @@ install(TARGETS andromeda_glm DESTINATION "${TOPLEVEL_PREFIX_PATH}/docling_nlp")
 include(CTest)
 
 if(BUILD_TESTING)
-    add_executable(test_unit_dclg_document.exe "${TOPLEVEL_PREFIX_PATH}/app/test_unit_dclg_document.cpp")
-    set_property(TARGET test_unit_dclg_document.exe PROPERTY CXX_STANDARD 20)
-    add_dependencies(test_unit_dclg_document.exe ${DEPENDENCIES})
-    target_include_directories(test_unit_dclg_document.exe INTERFACE ${DEPENDENCIES})
-    target_link_libraries(test_unit_dclg_document.exe ${DEPENDENCIES} ${LIB_LINK})
-    add_test(NAME test_unit_dclg_document COMMAND test_unit_dclg_document.exe)
+    add_executable(test_doclang app/test_doclang.cpp)
+    target_link_libraries(test_doclang PRIVATE nlp Doclang::sdk)
+    add_test(NAME test_doclang COMMAND test_doclang)
+endif()
 
-    add_executable(test_unit_doclang_reader.exe "${TOPLEVEL_PREFIX_PATH}/app/test_unit_doclang_reader.cpp")
-    set_property(TARGET test_unit_doclang_reader.exe PROPERTY CXX_STANDARD 20)
-    add_dependencies(test_unit_doclang_reader.exe ${DEPENDENCIES})
-    target_include_directories(test_unit_doclang_reader.exe INTERFACE ${DEPENDENCIES})
-    target_link_libraries(test_unit_doclang_reader.exe ${DEPENDENCIES} ${LIB_LINK})
-    add_test(NAME test_unit_doclang_reader COMMAND test_unit_doclang_reader.exe)
-
-    add_executable(test_unit_doclang_boundaries.exe "${TOPLEVEL_PREFIX_PATH}/app/test_unit_doclang_boundaries.cpp")
-    set_property(TARGET test_unit_doclang_boundaries.exe PROPERTY CXX_STANDARD 20)
-    add_dependencies(test_unit_doclang_boundaries.exe ${DEPENDENCIES})
-    target_include_directories(test_unit_doclang_boundaries.exe INTERFACE ${DEPENDENCIES})
-    target_link_libraries(test_unit_doclang_boundaries.exe ${DEPENDENCIES} ${LIB_LINK})
-    add_test(NAME test_unit_doclang_boundaries COMMAND test_unit_doclang_boundaries.exe)
+if(WIN32 AND ANDROMEDA_BUNDLE_DOCLANG)
+    # Native programs load the DocLang runtime from the executable directory.
+    add_custom_command(TARGET nlp-on-dclx.exe POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:doclang_c>" "$<TARGET_FILE_DIR:nlp-on-dclx.exe>")
+    if(BUILD_TESTING)
+        add_dependencies(test_doclang nlp-on-dclx.exe)
+    endif()
 endif()

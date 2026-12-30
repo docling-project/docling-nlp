@@ -1,18 +1,29 @@
+import subprocess
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pandas as pd
 import pytest
-from docling_nlp.andromeda_doclang import DoclangDocument, DocLangXDocument, DocLangXNlp
+
+from docling_nlp.andromeda_doclang import (
+    DoclangDocument,
+    DocLangXDocument,
+    DoclangXDocument,
+    DocLangXDocumentRole as Role,
+    DocLangXNlp,
+    graph_edges,
+    source_text,
+    token_ranges,
+)
+from docling_nlp.andromeda_doclang.migrate import convert_legacy
 
 
-def create_dclx(path):
+def create_legacy(path):
     xml = '<doclang version="0.7"><text>FeSe is a material.</text></doclang>'
     fese_hash = DocLangXDocument.hash("FeSe")
 
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("[Content_Types].xml", "<Types></Types>")
-        archive.writestr("_rels/.rels", "<Relationships></Relationships>")
         archive.writestr("document.xml", xml)
         archive.writestr(
             "annotations/properties.csv",
@@ -22,144 +33,136 @@ def create_dclx(path):
         archive.writestr(
             "annotations/instances.csv",
             "type,subtype,subj_hash,subj_name,subj_path,conf,hash,ihash,coor_i,coor_j,char_i,char_j,ctok_i,ctok_j,wtok_i,wtok_j,wtok-match,name,original\n"
-            f"term,,123,text,/doclang[1]/text[1],1,{fese_hash},789,,,0,4,0,1,0,1,true,FeSe,FeSe\n",
+            f"term,,123,text,#/doclang[1]/text[1],1,{fese_hash},789,,,0,4,0,4,0,1,true,FeSe,FeSe\n",
         )
         archive.writestr(
             "annotations/relations.csv",
             "flvr,name,conf,hash_i,hash_j,name_i,name_j\n"
-            "42,contains,0.75,456,789,FeSe,material\n",
+            f"42,contains,0.75,{fese_hash},789,FeSe,FeSe\n",
         )
 
+        archive.writestr("annotations/document_reference.bib", b"original reference")
+        archive.writestr("annotations/edges.csv", b"legacy graph")
+        archive.writestr("assets/test.bin", b"original bytes")
 
-def create_entity_tree_dclx(path):
-    xml = (
-        '<doclang version="0.7"><text>very tall man tall man small man</text></doclang>'
-    )
-    rows = [
-        "term,,123,text,/doclang[1]/text[1],1,1001,2001,,,0,13,0,3,0,3,true,very tall man,very tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1001,2002,,,14,27,4,7,4,7,true,very tall man,very tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1001,2003,,,28,41,8,11,8,11,true,very tall man,very tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1001,2004,,,42,55,12,15,12,15,true,very tall man,very tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1002,2011,,,56,64,16,18,16,18,true,tall man,tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1002,2012,,,65,73,19,21,19,21,true,tall man,tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1002,2013,,,74,82,22,24,22,24,true,tall man,tall man",
-        "term,,123,text,/doclang[1]/text[1],1,1003,2021,,,83,92,25,27,25,27,true,small man,small man",
-        "term,,123,text,/doclang[1]/text[1],1,1003,2022,,,93,102,28,30,28,30,true,small man,small man",
-    ]
 
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("[Content_Types].xml", "<Types></Types>")
-        archive.writestr("_rels/.rels", "<Relationships></Relationships>")
-        archive.writestr("document.xml", xml)
-        archive.writestr(
-            "annotations/instances.csv",
-            "type,subtype,subj_hash,subj_name,subj_path,conf,hash,ihash,coor_i,coor_j,char_i,char_j,ctok_i,ctok_j,wtok_i,wtok_j,wtok-match,name,original\n"
-            + "\n".join(rows)
-            + "\n",
-        )
+def create_dclx(path):
+    legacy = path.with_suffix(".legacy.dclx")
+    create_legacy(legacy)
+    before = legacy.read_bytes()
+    convert_legacy(legacy, path)
+    assert legacy.read_bytes() == before
+
+
+def test_legacy_import_never_overwrites_input(tmp_path):
+    src = tmp_path / "legacy.dclx"
+    create_legacy(src)
+    with pytest.raises(FileExistsError):
+        convert_legacy(src, src)
+
+
+@pytest.mark.parametrize(
+    "problem, message",
+    [
+        ("source", "Source span"),
+        ("relation", "Unresolved endpoint"),
+        ("id", "multiple source spans"),
+        ("schema", "Unknown CSV header"),
+    ],
+)
+def test_legacy_import_rejects_inconsistent_annotations(tmp_path, problem, message):
+    src = tmp_path / "legacy.dclx"
+    create_legacy(src)
+    invalid = tmp_path / "bad.dclx"
+    with zipfile.ZipFile(src) as source, zipfile.ZipFile(invalid, "w") as out:
+        for part in source.namelist():
+            data = source.read(part)
+            if problem == "source" and part == "document.xml":
+                data = data.replace(b"FeSe", b"other")
+            if problem == "relation" and part.endswith("relations.csv"):
+                data = data.replace(b",789,", b",123,")
+            if problem == "schema" and part.endswith("instances.csv"):
+                data = data.replace(b"subj_path", b"unknown")
+            if problem == "id" and part.endswith("instances.csv"):
+                data += (
+                    data.splitlines()[1]
+                    .replace(b",0,4,", b",5,7,", 1)
+                    .replace(b"FeSe,FeSe", b"is,is")
+                    + b"\n"
+                )
+            out.writestr(part, data)
+    with pytest.raises(ValueError, match=message):
+        convert_legacy(invalid, tmp_path / "bad-output.dclx")
+    assert not (tmp_path / "bad-output.dclx").exists()
 
 
 def test_doclangx_document_read_query_write(tmp_path):
-    input_path = tmp_path / "input.dclx"
-    output_path = tmp_path / "output.dclx"
-    create_dclx(input_path)
-
-    doc = DocLangXDocument()
-    assert doc.read(str(input_path))
-    assert doc.valid()
-    assert doc.has_archive()
-    assert doc.has_annotations()
-
-    summary = doc.overview()
-    assert summary["properties"] == 1
-    assert summary["instances"] == 1
-    assert summary["relations"] == 1
-
-    assert doc.annotation_paths() == [
-        "annotations/properties.csv",
-        "annotations/instances.csv",
-        "annotations/entities.csv",
-        "annotations/relations.csv",
-        "annotations/edges.csv",
-        "annotations/document_reference.bib",
-        "annotations/references.bib",
-        "annotations/summary.dclg",
-        "annotations/toc.dclg",
-        "annotations/concepts.dclg",
-    ]
-    assert "document.xml" in doc.archive_paths()
-
-    properties = doc.properties()
-    entities = doc.entities()
-    instances = doc.instances()
-    relations = doc.relations()
-
-    assert isinstance(properties, pd.DataFrame)
-    assert isinstance(entities, pd.DataFrame)
-    assert isinstance(instances, pd.DataFrame)
-    assert isinstance(relations, pd.DataFrame)
-    assert properties.loc[0, "label"] == "en"
-    assert entities.loc[0, "name"] == "FeSe"
-    assert entities.loc[0, "entity_kind"] == "exact"
-    assert entities.loc[0, "count"] == 1
-    assert DocLangXDocument.hash("FeSe") == entities.loc[0, "hash"]
-    assert instances.loc[0, "name"] == "FeSe"
-    assert instances.loc[0, "hash"] == entities.loc[0, "hash"]
-    assert relations.loc[0, "name"] == "contains"
-    assert str(properties.dtypes["type"]) == "string"
-    assert str(properties.dtypes["subj_hash"]) == "UInt64"
-    assert str(properties.dtypes["confidence"]) == "Float32"
-    assert str(entities.dtypes["hash"]) == "UInt64"
-    assert str(entities.dtypes["count"]) == "UInt64"
-    assert str(entities.dtypes["entity_kind"]) == "string"
-    assert str(instances.dtypes["coor_i"]) == "UInt64"
-    assert str(instances.dtypes["wtok-match"]) == "boolean"
-    assert pd.isna(instances.loc[0, "coor_i"])
-    assert str(relations.dtypes["flvr"]) == "UInt64"
-    assert str(relations.dtypes["conf"]) == "Float32"
-
-    assert len(doc.query_properties(type="language")) == 1
-    assert len(doc.query_entities(type="term", name_contains="Fe")) == 1
-    assert len(doc.query_instances(type="term", name_contains="Fe")) == 1
-    mentions = doc.query_instances(entity_hash=DocLangXDocument.hash("FeSe"))
-    assert len(mentions) == 1
-    assert mentions["subj_path"].unique().tolist() == ["/doclang[1]/text[1]"]
-    assert len(doc.query_instances(type="term", name="missing")) == 0
-    assert len(doc.query_relations(name="contains", name_contains="material")) == 1
-    assert len(doc.query_relations(name="contains", min_conf=0.9)) == 0
-    assert doc.overview()["edges"] == 0
-
-    doc.materialize_edges()
-    edges = doc.edges()
-    assert len(edges) == 3
-    assert sorted(edges["name"].tolist()) == [
+    path = tmp_path / "input.dclx"
+    create_dclx(path)
+    doc = DoclangXDocument()
+    assert doc.read(str(path)), doc.last_error()
+    assert doc.validate_dclx()["ok"]
+    assert doc.get_part_bytes("assets/test.bin") == b"original bytes"
+    assert (
+        doc.get_part_bytes("context/legacy/document_reference.bib")
+        == b"original reference"
+    )
+    assert doc.get_part_bytes("context/legacy/edges.csv") == b"legacy graph"
+    assert "annotations/edges.csv" not in doc.archive_paths()
+    assert doc.query_properties(type="language")[0]["label"] == "en"
+    assert doc.query_entities(type="term", name_contains="Fe")[0]["count"] == 1
+    assert doc.query_relations(name="contains", min_conf=0.9) == []
+    assert doc.query_instances(name="missing") == []
+    [mention] = doc.query_instances(entity_hash=doc.hash("FeSe"))
+    assert mention["xpath"] == "/doclang[1]/text[1]"
+    assert mention["ihash"] == 789
+    assert sorted(r["name"] for r in graph_edges(doc)) == [
         "contains",
         "to-entities",
         "to-instances",
     ]
-    assert (
-        len(doc.query_edges(name="to-instances", hash_i=DocLangXDocument.hash("FeSe")))
-        == 1
+    assert doc.write(str(tmp_path / "out.dclx"))
+    frame = DocLangXDocument()
+    assert frame.read(str(tmp_path / "out.dclx"))
+    assert isinstance(frame.properties(), pd.DataFrame)
+    assert str(frame.properties().dtypes["confidence"]) == "Float32"
+    assert str(frame.entities().dtypes["hash"]) == "UInt64"
+    assert str(frame.instances().dtypes["wtok-match"]) == "boolean"
+    assert pd.isna(frame.instances().loc[0, "coor_i"])
+    assert frame.instances().loc[0, "ctok_j"] == 4
+    assert frame.token_ranges(frame.instances().iloc[0]) == token_ranges(doc, mention)
+    assert frame.query_instances(name="missing").columns.equals(
+        frame.instances().columns
     )
-    assert doc.overview()["edges"] == 3
-
-    assert doc.write(str(output_path))
-
-    restored = DocLangXDocument()
-    assert restored.read(str(output_path))
-    assert restored.overview()["instances"] == 1
-    assert restored.overview()["entities"] == 1
-    assert len(restored.query_instances(name="FeSe")) == 1
-    assert restored.overview()["edges"] == 3
-    assert len(restored.query_edges(name="to-entities")) == 1
+    assert len(frame.query_edges(name="to-instances", hash_i=doc.hash("FeSe"))) == 1
+    assert frame.query_relations(name="contains").loc[0, "name_i"] == "FeSe"
 
 
-def test_doclangx_document_entities_are_collapsed_suffix_tree(tmp_path):
-    input_path = tmp_path / "entity-tree.dclx"
-    create_entity_tree_dclx(input_path)
-
-    doc = DocLangXDocument()
-    assert doc.read(str(input_path))
+def test_doclangx_document_entities_are_collapsed_suffix_tree():
+    names = ["very tall man"] * 4 + ["tall man"] * 3 + ["small man"] * 2
+    doc = DocLangXDocument(
+        "<doclang>" + "".join(f"<text>{s}</text>" for s in names) + "</doclang>"
+    )
+    doc.set_instances(
+        [
+            dict(
+                type="term",
+                subtype="",
+                xpath=f"/doclang[1]/text[{i}]",
+                conf=1.0,
+                ehash=doc.hash(name),
+                ihash=i,
+                char_i=0,
+                char_j=len(name),
+                name=name,
+                original=name,
+            )
+            for i, name in enumerate(names, 1)
+        ]
+    )
+    assert doc.read_bytes(doc.write_bytes())
+    assert len(graph_edges(doc, "none")) < len(graph_edges(doc, "terms"))
+    assert len(graph_edges(doc, "terms")) == len(graph_edges(doc, "all"))
 
     instances = doc.instances()
     entities = doc.entities()
@@ -185,6 +188,111 @@ def test_doclangx_document_entities_are_collapsed_suffix_tree(tmp_path):
     assert derived.loc[0, "name"] == "man"
 
 
+def test_numval_round_trip_with_docling_core(tmp_path):
+    from docling_core.types.doc import DocItemLabel, DoclingDocument
+
+    source = tmp_path / "source.dclx"
+    annotated = tmp_path / "annotated.dclx"
+    original = DoclingDocument(name="numval")
+    original.add_text(label=DocItemLabel.TEXT, text="µ 20")
+    original.save_as_doclang_archive(source)
+
+    doc = DocLangXDocument()
+    assert doc.read(str(source))
+    assert doc.apply_nlp("numval", progress_every=0)
+    hits = doc.query_instances(type="numval", subj_path="/doclang[1]/text[1]")
+    assert hits[["original", "char_i", "char_j"]].values.tolist() == [["20", 3, 5]]
+    assert doc.write(str(annotated))
+    restored = DoclingDocument.load_from_doclang_archive(annotated)
+    assert restored.texts[0].text == "µ 20"
+
+
+def test_numval_doclang_source_spans_and_occurrences(tmp_path):
+    doc = DocLangXDocument()
+    assert doc.read_xml(
+        '<doclang version="0.7">'
+        '<text>\n    <location value="3"/>\n    µ 20\n  </text>'
+        "<text>µ 20</text>"
+        "<text>A\u00a05\u201310</text>"
+        "<text>J¨urgen 21</text>"
+        "<text>x\\\n22</text>"
+        "<table><fcel/>\n  5\n<fcel/><![CDATA[\t6 ]]></table>"
+        "<picture><caption>\n  Fig. 3\n</caption></picture>"
+        "<list><ldiv><marker>1.</marker></ldiv>7<ldiv/>8</list>"
+        "<list><ldiv><marker>2.</marker>9</ldiv></list>"
+        "</doclang>"
+    )
+    runner = DocLangXNlp("numval")
+    assert runner.apply(doc, progress_every=0)
+    expected = {
+        "text[1]": "20",
+        "text[2]": "20",
+        "text[3]": "5\u201310",
+        "text[4]": "21",
+        "text[5]": "22",
+        "table[1]/text()[1]": "5",
+        "table[1]/text()[2]": "6",
+        "picture[1]/caption[1]": "3",
+        "list[1]/ldiv[1]": "7",
+        "list[1]/ldiv[2]": "8",
+        "list[2]/ldiv[1]": "9",
+    }
+
+    def check_spans(document):
+        rows = document.query_instances(type="numval")
+        assert len(rows) == len(expected)
+        assert rows["ihash"].is_unique
+        assert rows[rows["name"] == "20"]["hash"].nunique() == 1
+        assert "5-10" in rows["name"].tolist()
+        by_path = rows.set_index("subj_path", verify_integrity=True)
+        for suffix, original in expected.items():
+            path = f"/doclang[1]/{suffix}"
+            row = by_path.loc[path]
+            assert row["original"] == original
+            source = document.at(xpath=path, mode="text").encode("utf-8")
+            assert source[row.char_i : row.char_j] == original.encode("utf-8")
+        return rows["ihash"].tolist()
+
+    ids = check_spans(doc)
+    assert runner.apply(doc, progress_every=0)
+    assert check_spans(doc) == ids
+    path = str(tmp_path / "numval.dclx")
+    assert doc.write(path)
+    restored = DocLangXDocument()
+    assert restored.read(path)
+    assert check_spans(restored) == ids
+
+
+@pytest.mark.parametrize("models", ["link;numval", "numval;link"])
+def test_numval_compound_preserves_other_model_instances(models):
+    doc = DocLangXDocument()
+    assert doc.read_xml(
+        "<doclang><text>See https://example.org for 2 x 3 cm.</text></doclang>"
+    )
+    assert doc.apply_nlp(models, progress_every=0)
+    assert doc.query_instances(type="link")["original"].tolist() == [
+        "https://example.org"
+    ]
+    assert doc.query_instances(type="numval")["original"].tolist() == ["2 x 3"]
+
+
+def test_numval_relations_resolve_within_repeated_paragraphs():
+    doc = DocLangXDocument()
+    assert doc.read_xml(
+        "<doclang><text>5\u201310 cm</text><text>5\u201310 cm</text></doclang>"
+    )
+    assert doc.apply_nlp("numval;vau", progress_every=0)
+    instances = doc.instances().set_index("ihash", verify_integrity=True)
+    units = doc.query_relations(name="has-unit")
+    assert len(units) == 2
+    for relation in units.itertuples():
+        value = instances.loc[relation.hash_i]
+        unit = instances.loc[relation.hash_j]
+        assert value.original == "5\u201310"
+        assert unit.original == "cm"
+        assert value.subj_path == unit.subj_path
+
+
 def test_doclangx_document_apply_nlp_empty_model_expr(tmp_path):
     output_path = tmp_path / "empty-models.dclx"
 
@@ -204,59 +312,31 @@ def test_doclangx_document_document_level_annotations_round_trip(tmp_path):
 
     doc = DocLangXDocument()
     assert doc.read_xml('<doclang version="0.7"><text>Body text</text></doclang>')
-    doc.set_document_reference("@article{document, title={Document}}\n")
-    doc.set_references("@article{reference, title={Reference}}\n")
-    assert doc.set_document_summary(
-        '<doclang version="0.7"><text>Summary</text></doclang>'
-    )
-    assert doc.set_toc(
-        '<doclang version="0.7"><toc><entry xpath="/doclang[1]/section[1]">'
-        "<description>Introduction</description></entry></toc></doclang>"
-    )
-    assert doc.set_concepts(
-        '<doclang version="0.7"><concepts><concept><header>FeSe</header>'
-        "<abbreviation>FeSe</abbreviation><description>Material</description>"
-        "</concept></concepts></doclang>"
-    )
-    assert doc.overview()["has_document_reference"]
-    assert doc.overview()["has_references"]
-    assert doc.overview()["has_summary"]
-    assert doc.overview()["has_toc"]
-    assert doc.overview()["has_concepts"]
+    sidecars = {
+        Role.REFERENCES: "<text>Reference</text>",
+        Role.SUMMARY: "<text>Summary</text>",
+        Role.TABLE_OF_CONTENTS: '<heading><href uri="#%2Fdoclang%5B1%5D%2Ftext%5B1%5D"/>Body</heading>',
+        Role.CONCEPTS: "<heading>FeSe</heading>",
+    }
+    for role, content in sidecars.items():
+        assert doc.set(role, DoclangDocument(f"<doclang>{content}</doclang>"))
+    assert doc.apply_nlp("numval")
     assert doc.write(str(output_path))
-
-    restored = DocLangXDocument()
+    restored = DoclangXDocument()
     assert restored.read(str(output_path))
-    assert restored.document_reference() == "@article{document, title={Document}}\n"
-    assert restored.references() == "@article{reference, title={Reference}}\n"
-    # the sidecars come back as parsed DoclangDocument objects
-    assert restored.summary().valid()
-    assert "<text>Summary</text>" in restored.summary().xml()
-    assert restored.summary().at(xpath="/doclang[1]/text[1]") == "Summary"
-    assert 'xpath="/doclang[1]/section[1]"' in restored.toc().xml()
-    assert "<header>FeSe</header>" in restored.concepts().xml()
-
-    restored.clear_document_reference()
-    restored.clear_references()
-    restored.clear_document_summary()
-    restored.clear_toc()
-    restored.clear_concepts()
-    assert restored.document_reference() is None
-    assert restored.references() is None
-    assert restored.summary() is None
-    assert restored.toc() is None
-    assert restored.concepts() is None
+    assert restored.get(Role.SUMMARY).at(xpath="/doclang[1]/text[1]") == "Summary"
+    for role in sidecars:
+        assert restored.get(role).valid()
+        restored.clear(role)
+        assert restored.get(role) is None
 
 
 def test_doclangx_document_rejects_invalid_document_level_dclg():
-    doc = DocLangXDocument()
-    assert doc.read_xml('<doclang version="0.7"><text>Body text</text></doclang>')
-    assert not doc.set_toc('<doclang version="0.7"><toc><entry /></toc></doclang>')
-    assert "entries require xpath" in doc.last_error()
-    assert not doc.set_concepts(
-        '<doclang version="0.7"><concepts><concept /></concepts></doclang>'
+    doc = DoclangXDocument("<doclang><text>Body</text></doclang>")
+    assert not doc.set(
+        Role.TABLE_OF_CONTENTS, DoclangDocument("<doclang><text>Bad</text></doclang>")
     )
-    assert "require one <header>" in doc.last_error()
+    assert doc.last_error()
 
 
 def test_doclang_document_iterates_dclg_elements():
@@ -279,9 +359,9 @@ def test_doclang_document_iterates_dclg_elements():
     assert "root <doclang>" in invalid.last_error()
 
 
-@pytest.mark.parametrize("document_type", [DoclangDocument, DocLangXDocument])
-def test_doclang_document_bounding_box_and_page_number(document_type):
-    doc = document_type()
+@pytest.mark.parametrize("archive", [False, True])
+def test_doclang_document_bounding_box_and_page_number(archive):
+    doc = DoclangXDocument() if archive else DoclangDocument()
     assert doc.read_xml(
         '<doclang version="0.7">'
         '<text><location value="10"/><location value="20.5"/>'
@@ -363,9 +443,9 @@ def test_doclang_iterator_keeps_document_alive():
     ]
 
 
-@pytest.mark.parametrize("document_type", [DoclangDocument, DocLangXDocument])
-def test_doclang_iterate_items_expands_flat_and_nested_lists(document_type):
-    doc = document_type()
+@pytest.mark.parametrize("archive", [False, True])
+def test_doclang_iterate_items_expands_flat_and_nested_lists(archive):
+    doc = DoclangXDocument() if archive else DoclangDocument()
     assert doc.read_xml(
         '<doclang version="0.7">'
         "<list><ldiv><marker>•</marker></ldiv>"
@@ -490,4 +570,131 @@ def test_doclangx_nlp_reports_uninitialised_apply():
 
     assert not nlp.apply(doc, progress_every=0)
     assert nlp.last_error() == "models have not been initialised"
-    assert doc.last_error() == "models have not been initialised"
+
+
+def test_compact_rows_recover_tokens_after_round_trip():
+    doc = DoclangXDocument(
+        "<doclang><text>µ 20</text><text>A\u00a05\u201310</text>"
+        "<text>J¨urgen 21</text><text>x\\\n22</text>"
+        "<list><ldiv/>7<ldiv/>8</list><table><fcel/>9<fcel/>10</table>"
+        "<picture><caption>Fig. 11</caption><list><ldiv/>12<ldiv/>13</list></picture>"
+        "</doclang>"
+    )
+    nlp = DocLangXNlp("numval")
+    assert nlp.apply(doc)
+    rows = doc.instances()
+    assert [r["original"] for r in rows] == [
+        "20",
+        "5\u201310",
+        "21",
+        "22",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+    ]
+    spans = token_ranges(doc, rows)
+    assert spans[0] == dict(
+        ctok_i=2, ctok_j=4, wtok_i=1, wtok_j=2, **{"wtok-match": True}
+    )
+    assert spans[1] == dict(
+        ctok_i=2, ctok_j=6, wtok_i=1, wtok_j=4, **{"wtok-match": True}
+    )
+    assert spans[2]["ctok_i"] == 7
+    assert spans[3]["ctok_i"] == 1
+    assert token_ranges(doc, [rows[4], rows[0], rows[4]]) == [
+        spans[4],
+        spans[0],
+        spans[4],
+    ]
+    assert token_ranges(doc, []) == []
+    assert all(not row.keys() & spans[0].keys() for row in rows)
+    restored = DoclangXDocument()
+    assert restored.read_bytes(doc.write_bytes())
+    assert restored.instances() == rows
+    assert token_ranges(restored, rows) == spans
+    for row, span in zip(rows, spans, strict=True):
+        assert token_ranges(restored, row) == span
+        source = source_text(restored, row["xpath"]).encode()
+        assert source[row["char_i"] : row["char_j"]] == row["original"].encode()
+    assert DocLangXNlp("").apply(restored)
+    assert not any(
+        [
+            restored.instances(),
+            restored.relations(),
+            restored.entities(),
+            restored.properties(),
+        ]
+    )
+
+
+def test_token_ranges_partial_and_invalid_source():
+    doc = DoclangXDocument("<doclang><text>FeSe</text><text>20</text></doclang>")
+    row = dict(xpath="/doclang[1]/text[1]", char_i=1, char_j=4, original="eSe")
+    assert token_ranges(doc, row) == {
+        "ctok_i": 1,
+        "ctok_j": 4,
+        "wtok_i": 0,
+        "wtok_j": 1,
+        "wtok-match": False,
+    }
+    for override in [
+        {"char_i": 4},
+        {"char_j": 99},
+        {"original": "wrong"},
+        {"xpath": "/doclang[1]/missing[1]"},
+    ]:
+        with pytest.raises(ValueError):
+            token_ranges(doc, row | override)
+    assert DocLangXNlp("numval").apply(doc)
+    doc.delete("/doclang[1]/text[2]")
+    with pytest.raises(ValueError, match="stale"):
+        token_ranges(doc, row)
+
+
+def test_doclang_native_cli_and_python_interoperate(tmp_path):
+    executable = Path(__file__).resolve().parents[1] / "build/nlp-on-dclx.exe"
+    if not executable.exists():
+        pytest.skip("requires a local C++ CLI build")
+    source = tmp_path / "source.dclx"
+    target = tmp_path / "target.dclx"
+    doc = DoclangXDocument(
+        "<doclang><text>µ 20 cm</text><text>5\u201310 cm</text></doclang>"
+    )
+    doc.set_source(b"opaque source", "application/pdf")
+    doc.set_part_bytes("assets/page.png", b"original", "image/png")
+    assert doc.write(str(source))
+    models = "numval;vau"
+    subprocess.run(
+        [
+            str(executable),
+            "--input",
+            str(source),
+            "--output",
+            str(target),
+            "--models",
+            models,
+        ],
+        check=True,
+    )
+    assert doc.read(str(source))
+    assert DocLangXNlp(models).apply(doc)
+    cpp = DoclangXDocument()
+    assert cpp.read(str(target)), cpp.last_error()
+    assert cpp.get_source() == (b"opaque source", "application/pdf")
+    assert cpp.get_part_bytes("assets/page.png") == b"original"
+    assert cpp.validate_dclx()["ok"]
+    assert cpp.instances() == doc.instances()
+    assert cpp.entities() == doc.entities()
+    assert cpp.properties() == doc.properties()
+    assert cpp.relations() == doc.relations()
+    assert cpp.relations()
+    assert token_ranges(cpp, cpp.instances()) == token_ranges(doc, doc.instances())
+    with zipfile.ZipFile(target) as archive:
+        assert archive.read("annotations/instances.csv").splitlines()[0] == (
+            b"type,subtype,xpath,conf,ehash,ihash,char_i,char_j,name,original"
+        )
+        assert "annotations/edges.csv" not in archive.namelist()

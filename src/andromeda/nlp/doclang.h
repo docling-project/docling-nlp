@@ -1,388 +1,141 @@
 //-*-C++-*-
+#pragma once
 
-#ifndef ANDROMEDA_NLP_DOCLANG_H_
-#define ANDROMEDA_NLP_DOCLANG_H_
-
-#include <algorithm>
-#include <chrono>
-#include <memory>
+#include <andromeda/nlp/doclang_tokens.h>
+#include <cmath>
 #include <sstream>
-#include <string>
-#include <string_view>
-#include <vector>
-#include <andromeda/tooling/doclang.h>
 
 namespace andromeda::doclang
 {
+  using model_list = std::vector<std::shared_ptr<base_nlp_model>>;
 
-  struct nlp_apply_options
+  // The SDK computes suffix counts on first write if the entity table is
+  // absent. Populate it explicitly for queries before write and on reruns.
+  inline std::vector<::doclang::EntityRecord> entities_for(
+    const std::vector<::doclang::InstanceRecord>& rows)
   {
-    std::string document_name;
-    std::size_t progress_every = 25;
-  };
-
-  struct nlp_apply_result
-  {
-    std::size_t visited_elements = 0;
-    std::size_t text_elements = 0;
-    std::size_t skipped_empty_elements = 0;
-  };
-
-  inline uint64_t elapsed_ms(std::chrono::steady_clock::time_point start)
-  {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now()-start).count();
-  }
-
-  inline nlohmann::json payload_for(pugi::xml_node node, const std::string& xpath)
-  {
-    nlohmann::json payload = nlohmann::json::object({});
-
-    payload["doclang_xpath"] = xpath;
-    payload["doclang_name"] = node.name();
-
-    if(node.attribute("level"))
+    std::map<std::tuple<std::string, std::string, std::string>, std::uint32_t> counts;
+    for(const auto& row:rows)
       {
-        payload["doclang_heading_level"] = node.attribute("level").as_uint();
-      }
-
-    nlohmann::json locations = nlohmann::json::array({});
-    for(pugi::xml_node loc:node.children("location"))
-      {
-        if(loc.attribute("value"))
+        std::istringstream input(row.name);
+        std::vector<std::string> words;
+        for(std::string word; input >> word;) words.push_back(word);
+        std::string suffix;
+        for(auto it=words.rbegin(); it!=words.rend(); ++it)
           {
-            locations.push_back(loc.attribute("value").as_double());
+            suffix = suffix.empty() ? *it : *it + " " + suffix;
+            ++counts[{row.type, row.subtype, suffix}];
           }
       }
-
-    if(not locations.empty())
+    std::vector<::doclang::EntityRecord> result;
+    result.reserve(counts.size());
+    for(const auto& [key, count]:counts)
       {
-        payload["doclang_location"] = locations;
+        const auto& [type, subtype, name] = key;
+        result.push_back({type, subtype, name, document::hash(name), count});
       }
-
-    return payload;
-  }
-
-  inline std::string indexed_xpath(pugi::xml_node node)
-  {
-    std::vector<std::string> parts;
-
-    for(pugi::xml_node curr=node; curr; curr=curr.parent())
-      {
-        if(curr.type()!=pugi::node_element)
-          {
-            continue;
-          }
-
-        std::size_t index = 1;
-        for(pugi::xml_node sibling=curr.previous_sibling(curr.name());
-            sibling;
-            sibling=sibling.previous_sibling(curr.name()))
-          {
-            index += 1;
-          }
-
-        std::stringstream ss;
-        ss << "/" << curr.name() << "[" << index << "]";
-        parts.push_back(ss.str());
-      }
-
-    std::reverse(parts.begin(), parts.end());
-
-    std::string result;
-    for(const auto& part:parts)
-      {
-        result += part;
-      }
-
     return result;
   }
 
-  inline std::string indexed_text_xpath(pugi::xml_node text_node)
+  struct annotations
   {
-    const std::string parent_path = indexed_xpath(text_node.parent());
-    std::size_t index = 1;
+    std::vector<::doclang::PropertyRecord> properties;
+    std::vector<::doclang::InstanceRecord> instances;
+    std::vector<::doclang::RelationRecord> relations;
 
-    for(pugi::xml_node sibling=text_node.previous_sibling();
-        sibling;
-        sibling=sibling.previous_sibling())
-      {
-        if((sibling.type()==pugi::node_pcdata or sibling.type()==pugi::node_cdata) and
-           not is_xml_whitespace(sibling.value()))
-          {
-            index += 1;
-          }
-      }
-
-    std::stringstream ss;
-    ss << parent_path << "/text()[" << index << "]";
-    return ss.str();
-  }
-
-  inline void append_items(subject<TEXT>& subject,
-                           const std::string& doclang_xpath,
-                           std::vector<base_property>& properties,
-                           std::vector<base_instance>& instances,
-                           std::vector<base_relation>& relations)
-  {
-    for(auto& prop:subject.properties)
-      {
-        if(prop.get_subj_path()=="#")
-          {
-            properties.emplace_back(prop.get_subj_hash(),
-                                    prop.get_subj_name(),
-                                    doclang_xpath,
-                                    prop.get_model(),
-                                    prop.get_label(),
-                                    prop.get_conf());
-          }
-        else
-          {
-            properties.push_back(prop);
-          }
-      }
-
-    for(auto& inst:subject.instances)
-      {
-        instances.push_back(inst);
-      }
-
-    for(auto& rel:subject.relations)
-      {
-        relations.push_back(rel);
-      }
-  }
-
-  inline void process_text_subject(
-    const std::vector<std::shared_ptr<base_nlp_model> >& models,
-    const std::shared_ptr<utils::char_normaliser>& char_normaliser,
-    const std::shared_ptr<utils::text_normaliser>& text_normaliser,
-    uint64_t doc_hash,
-    const std::string& doc_name,
-    pugi::xml_node metadata_node,
-    const std::string& subject_type,
-    const std::string& text,
-    const std::string& subject_path,
-    bool log_element,
-    std::size_t text_index,
-    std::size_t visited_elements,
-    std::vector<base_property>& properties,
-    std::vector<base_instance>& instances,
-    std::vector<base_relation>& relations)
-  {
-    if(log_element)
-      {
-        LOG_S(INFO) << "processing DocLang text element "
-                    << "text_index=" << text_index
-                    << " visited=" << visited_elements
-                    << " name=" << subject_type
-                    << " xpath=" << subject_path
-                    << " chars=" << text.size();
-      }
-
-    const auto element_start = std::chrono::steady_clock::now();
-    const std::string subject_dloc = doc_name + "#" + subject_path;
-    subject<TEXT> subj(doc_hash, subject_dloc);
-    if(not subj.set_text(text))
-      {
-        return;
-      }
-
-    subj.set_type(subject_type);
-    subj.payload = payload_for(metadata_node, subject_path);
-
-    subj.set_tokens(char_normaliser, text_normaliser);
-
-    for(auto& model:models)
-      {
-        const auto model_start = std::chrono::steady_clock::now();
-        if(log_element)
-          {
-            LOG_S(INFO) << "applying model "
-                        << to_key(model->get_name())
-                        << " to xpath=" << subject_path;
-          }
-
-        model->apply(subj);
-
-        const auto model_elapsed = elapsed_ms(model_start);
-        if(log_element or model_elapsed>2000)
-          {
-            LOG_S(INFO) << "applied model "
-                        << to_key(model->get_name())
-                        << " to xpath=" << subject_path
-                        << " elapsed_ms=" << model_elapsed
-                        << " properties=" << subj.properties.size()
-                        << " instances=" << subj.instances.size()
-                        << " relations=" << subj.relations.size();
-          }
-      }
-
-    append_items(subj, subject_path, properties, instances, relations);
-
-    const auto element_elapsed = elapsed_ms(element_start);
-    if(log_element or element_elapsed>5000)
-      {
-        LOG_S(INFO) << "finished DocLang text element "
-                    << "text_index=" << text_index
-                    << " xpath=" << subject_path
-                    << " elapsed_ms=" << element_elapsed
-                    << " total_properties=" << properties.size()
-                    << " total_instances=" << instances.size()
-                    << " total_relations=" << relations.size();
-      }
-  }
-
-  inline bool apply_models(dclx_document& doc,
-                           const std::vector<std::shared_ptr<base_nlp_model> >& models,
-                           const nlp_apply_options& options,
-                           nlp_apply_result& result)
-  {
-    doc.clear_annotations();
-
-    auto char_normaliser = std::make_shared<utils::char_normaliser>(false);
-    auto text_normaliser = std::make_shared<utils::text_normaliser>(false);
-
-    const std::string doc_name =
-      options.document_name.empty()? doc.get_source_path().string():options.document_name;
-    const auto doc_hash = utils::to_reproducible_hash(doc_name);
-
-    std::size_t element_index = 0;
-    const auto iteration_start = std::chrono::steady_clock::now();
-
-    LOG_S(INFO) << "starting DocLang element iteration";
-    doc.iterate_elements([&](pugi::xml_node node)
+    void append(const subject<TEXT>& subj, const tokenizer& index,
+                const std::string& path, const std::string& text)
     {
-      result.visited_elements += 1;
+      for(const auto& p:subj.properties)
+        properties.push_back({p.get_type(), path, p.get_label(), p.get_conf()});
 
-      if(std::string_view(node.name())=="table")
+      for(const auto& inst:subj.instances)
         {
-          doc.iterate_table_text(node, [&](pugi::xml_node table, pugi::xml_node text_node)
+          const auto [i, j] = index.source_span(inst.get_char_range());
+          instances.push_back({inst.get_type(), inst.get_subtype(), path, inst.get_conf(),
+                               inst.get_ehash(), inst.get_ihash(), i, j,
+                               inst.get_name(), text.substr(i, j-i)});
+        }
+      for(const auto& r:subj.relations)
+        relations.push_back({r.get_name(), r.get_conf(), r.get_hash_i(), r.get_hash_j()});
+    }
+
+    void replace(document& doc) const
+    {
+      for(const auto& p:properties)
+        if(not std::isfinite(p.confidence)) throw std::invalid_argument("Invalid property confidence");
+      for(const auto& i:instances)
+        if(not std::isfinite(i.conf)) throw std::invalid_argument("Invalid instance confidence");
+      for(const auto& r:relations)
+        if(not std::isfinite(r.conf)) throw std::invalid_argument("Invalid relation confidence");
+
+      auto entities = entities_for(instances);
+      doc.set_properties(properties);
+      doc.set_instances(instances);
+      doc.set_entities(entities);
+      doc.set_relations(relations);
+    }
+  };
+
+  template<class Callback>
+  void visit_text(const document& doc, ::doclang::Cursor items, Callback& process,
+                  bool in_picture=false)
+  {
+    while(auto item=items.next())
+      {
+        const auto& path = item->xpath.value();
+        const auto& name = item->name;
+        if(name=="table")
           {
-            const std::string text = utils::strip(std::string(text_node.value()));
-            if(text.empty())
+            // The aggregate text loses cell boundaries and embedded newlines.
+            // DocLang numbers nonblank text and CDATA fragments together.
+            for(std::size_t n=1; ; ++n)
               {
-                return;
+                auto fragment = path + "/text()[" + std::to_string(n) + "]";
+                auto text = doc.at(fragment, "text");
+                if(text.empty()) break;
+                process("table_text", fragment, text);
               }
-
-            result.text_elements += 1;
-            const std::string subject_path = indexed_text_xpath(text_node);
-            const bool log_element =
-              (options.progress_every>0 and
-               result.text_elements%options.progress_every==0) or
-              result.text_elements==1 or text.size()>10000;
-
-            process_text_subject(models,
-                                 char_normaliser,
-                                 text_normaliser,
-                                 doc_hash,
-                                 doc_name,
-                                 table,
-                                 "table_text",
-                                 text,
-                                 subject_path,
-                                 log_element,
-                                 result.text_elements,
-                                 result.visited_elements,
-                                 doc.mutable_properties(),
-                                 doc.mutable_instances(),
-                                 doc.mutable_relations());
-
-            element_index += 1;
-          });
-
-          return;
-        }
-
-      if(is_picture_like_name(node.name()))
-        {
-          doc.iterate_picture_text(node, [&](pugi::xml_node picture, pugi::xml_node text_node)
+            doc.at(path, "text"); // clear the expected end-of-table lookup error
+          }
+        else if(name=="picture" or name=="figure")
+          visit_text(doc, doc.iterate_items(path), process, true);
+        else if(name!="location" and name!="src" and name!="marker" and name!="ldiv")
           {
-            const std::string text = utils::strip(direct_text_content(text_node));
-            if(text.empty())
-              {
-                return;
-              }
-
-            result.text_elements += 1;
-            const std::string subject_path = indexed_xpath(text_node);
-            const bool log_element =
-              (options.progress_every>0 and
-               result.text_elements%options.progress_every==0) or
-              result.text_elements==1 or text.size()>10000;
-
-            process_text_subject(models,
-                                 char_normaliser,
-                                 text_normaliser,
-                                 doc_hash,
-                                 doc_name,
-                                 picture,
-                                 text_node.name(),
-                                 text,
-                                 subject_path,
-                                 log_element,
-                                 result.text_elements,
-                                 result.visited_elements,
-                                 doc.mutable_properties(),
-                                 doc.mutable_instances(),
-                                 doc.mutable_relations());
-
-            element_index += 1;
-          });
-
-          return;
-        }
-
-      const std::string text = utils::strip(direct_text_content(node));
-      if(text.empty())
-        {
-          result.skipped_empty_elements += 1;
-          return;
-        }
-
-      std::string subject_path = indexed_xpath(node);
-      if(subject_path.empty())
-        {
-          std::stringstream ss;
-          ss << "#/doclang/" << element_index;
-          subject_path = ss.str();
-        }
-
-      result.text_elements += 1;
-      const bool log_element =
-        (options.progress_every>0 and result.text_elements%options.progress_every==0) or
-        result.text_elements==1 or text.size()>10000;
-
-      process_text_subject(models,
-                           char_normaliser,
-                           text_normaliser,
-                           doc_hash,
-                           doc_name,
-                           node,
-                           node.name(),
-                           text,
-                           subject_path,
-                           log_element,
-                           result.text_elements,
-                           result.visited_elements,
-                           doc.mutable_properties(),
-                           doc.mutable_instances(),
-                           doc.mutable_relations());
-
-      element_index += 1;
-    });
-
-    LOG_S(INFO) << "finished DocLang element iteration"
-                << " visited=" << result.visited_elements
-                << " text_elements=" << result.text_elements
-                << " skipped_empty=" << result.skipped_empty_elements
-                << " elapsed_ms=" << elapsed_ms(iteration_start);
-
-    doc.compute_entities();
-
-    return true;
+            if(not item->text.empty()) process(name, path, item->text);
+            if(in_picture and name!="list_item")
+              visit_text(doc, doc.iterate_items(path), process, true);
+          }
+      }
   }
 
-}
+  inline std::size_t apply_models(document& doc, const model_list& models,
+                                  std::size_t progress_every=25)
+  {
+    if(not doc.valid()) throw std::invalid_argument("Invalid DocLang document");
+    annotations result;
+    tokenizer index;
+    const auto name = doc.source_path();
+    const auto hash = utils::to_reproducible_hash(name);
+    std::size_t count = 0;
+    auto process = [&](const std::string& type, const std::string& path, const std::string& text)
+    {
+      ++count;
+      if(progress_every and count%progress_every==0)
+        LOG_S(INFO) << "DocLang subject " << count << " at " << path;
 
-#endif
+      // Equal text at distinct paths has a shared entity but different occurrences.
+      auto path_hash = utils::combine_hash(hash, utils::to_reproducible_hash(path));
+      subject<TEXT> subj(path_hash, name + "#" + path);
+      subj.set_self_ref(path);
+      index.prepare(subj, text);
+      subj.set_type(type);
+      subj.payload = {{"doclang_xpath", path}, {"doclang_name", type}};
+      for(auto& model:models) model->apply(subj);
+      result.append(subj, index, path, text);
+    };
+    visit_text(doc, doc.iterate_items(), process);
+    result.replace(doc);
+    return count;
+  }
+}

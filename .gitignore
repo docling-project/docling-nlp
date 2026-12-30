@@ -75,6 +75,7 @@ tests/data/glm/test_01A/glm_ref/*.txt
 # Compiled Dynamic libraries
 *.so
 *.dylib
+docling_nlp/andromeda_doclang/DocLang-*.txt
 *.dll
 
 # Fortran module files

@@ -23,6 +23,7 @@ setup(
     zip_safe=False,
     include_package_data=True,
     package_data={
+        "docling_nlp.andromeda_doclang": ["*.so", "*.pyd", "*.dll", "*.dylib", "*.txt"],
         "docling_nlp": [
             "*.so",
             "*.pyd",
