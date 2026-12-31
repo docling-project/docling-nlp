@@ -24,7 +24,6 @@ namespace andromeda_crf
     enum OptimizationMethod { BFGS, PERCEPTRON, SGD };
 
     const static inline int MAX_LABEL_TYPES = utils::crf_feature::MAX_LABEL_TYPES;
-    const static inline int MAX_LEN = 1000;
 
     const static inline std::string BOS_LABEL = "!BOS!";
     const static inline std::string EOS_LABEL = "!EOS!";
@@ -95,6 +94,8 @@ namespace andromeda_crf
 
     double viterbi(const utils::crf_sample_sequence& seq,
                    std::vector<int>& best_seq);
+
+    void resize_sequence_buffers(std::size_t length);
 
     void initialize_edge_weights();
 

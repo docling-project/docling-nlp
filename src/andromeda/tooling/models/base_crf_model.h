@@ -135,38 +135,12 @@ namespace andromeda
 
   bool base_crf_model::predict(std::vector<crf_token_type>& tokens)
   {
-    if(tokens.size()<andromeda_crf::crf_model::MAX_LEN)
+    if(tokens.empty())
       {
-	predicter.predict(tokens);
+        return true;
       }
-    else
-      {
-	LOG_S(WARNING) << "encountered tokens-array exceeding max-len of "
-		       << andromeda_crf::crf_model::MAX_LEN;
-	
-	int DELTA = andromeda_crf::crf_model::MAX_LEN-1;
-	int clen = tokens.size();
 
-	for(int I0=0; I0<clen; I0+=DELTA)
-	  {
-	    int I1 = std::min(I0+DELTA, clen);
-	    
-	    std::vector<crf_token_type> sub_tokens={};
-	    for(int i=I0; i<I1; i++)
-	      {
-		sub_tokens.push_back(tokens.at(i));
-	      }
-	    assert(sub_tokens.size()<andromeda_crf::crf_model::MAX_LEN);
-	    
-	    predicter.predict(sub_tokens);
-	    
-	    for(int i=I0; i<I1; i++)
-	      {
-		//LOG_S(INFO) << I0 << "\t" << i << "\t" << I1 << "\t" << clen;
-		tokens.at(i) = sub_tokens.at(i-I0);
-	      }
-	  }
-      }
+    predicter.predict(tokens);
 
     return true;
   }
