@@ -19,15 +19,12 @@ namespace andromeda_crf
     _early_stopping_n = 0;
     _line_counter = 0;
 
-    nbest_search_path.resize(crf_model::MAX_LEN, 0);
-
     //p_edge_feature_id2  = (int*)malloc(sizeof(int) * MAX_LABEL_TYPES * MAX_LABEL_TYPES * MAX_LABEL_TYPES);
     //p_edge_feature_id  = (int*)malloc(sizeof(int) * MAX_LABEL_TYPES * MAX_LABEL_TYPES);
     //p_backward_pointer = (int*)malloc(sizeof(int) * MAX_LEN * MAX_LABEL_TYPES);
 
     p_edge_feature_id .resize(std::pow(MAX_LABEL_TYPES, 2), 0);
     p_edge_feature_id2.resize(std::pow(MAX_LABEL_TYPES, 3), 0);
-    p_backward_pointer.resize(MAX_LEN*MAX_LABEL_TYPES, 0);
 
     //p_edge_weight      = (double*)malloc(sizeof(double) * MAX_LABEL_TYPES * MAX_LABEL_TYPES);
     //p_edge_weight2     = (double*)malloc(sizeof(double) * MAX_LABEL_TYPES * MAX_LABEL_TYPES * MAX_LABEL_TYPES);
@@ -37,9 +34,6 @@ namespace andromeda_crf
 
     p_edge_weight.resize(std::pow(MAX_LABEL_TYPES, 2));
     p_edge_weight2.resize(std::pow(MAX_LABEL_TYPES, 3));
-    p_state_weight.resize(MAX_LEN * MAX_LABEL_TYPES);
-    p_forward_cache.resize(MAX_LEN * MAX_LABEL_TYPES);
-    p_backward_cache.resize(MAX_LEN * MAX_LABEL_TYPES);
 
     if(USE_EDGE_TRIGRAMS)
       {
@@ -105,8 +99,8 @@ namespace andromeda_crf
 
   double& crf_model::state_weight(const int x, const int l) //const
   {
-    return p_state_weight.at(x * MAX_LABEL_TYPES +
-                             l);
+    return p_state_weight.at(static_cast<std::size_t>(x) * static_cast<std::size_t>(MAX_LABEL_TYPES) +
+                             static_cast<std::size_t>(l));
   }
 
   double& crf_model::edge_weight2(const int x, const int y, const int z) //const
@@ -131,17 +125,20 @@ namespace andromeda_crf
 
   double& crf_model::forward_cache(const int x, const int l) //const
   {
-    return p_forward_cache.at(x * MAX_LABEL_TYPES + l);
+    return p_forward_cache.at(static_cast<std::size_t>(x) * static_cast<std::size_t>(MAX_LABEL_TYPES) +
+                              static_cast<std::size_t>(l));
   }
 
   double& crf_model::backward_cache(const int x, const int l) //const
   {
-    return p_backward_cache.at(x * MAX_LABEL_TYPES + l);
+    return p_backward_cache.at(static_cast<std::size_t>(x) * static_cast<std::size_t>(MAX_LABEL_TYPES) +
+                               static_cast<std::size_t>(l));
   }
 
   int& crf_model::backward_pointer(const int x, const int l) //const
   {
-    return p_backward_pointer.at(x * MAX_LABEL_TYPES + l);
+    return p_backward_pointer.at(static_cast<std::size_t>(x) * static_cast<std::size_t>(MAX_LABEL_TYPES) +
+                                 static_cast<std::size_t>(l));
   }
 
   double crf_model::FunctionGradient(const std::vector<double>& x,
@@ -303,8 +300,27 @@ namespace andromeda_crf
     }
   }
 
+  void crf_model::resize_sequence_buffers(std::size_t length)
+  {
+    const std::size_t states = length * static_cast<std::size_t>(MAX_LABEL_TYPES);
+    if(p_state_weight.size() < states)
+      {
+        p_state_weight.resize(states);
+        p_forward_cache.resize(states);
+        p_backward_cache.resize(states);
+        p_backward_pointer.resize(states, 0);
+      }
+
+    if(nbest_search_path.size() < length + 1)
+      {
+        nbest_search_path.resize(length + 1, 0);
+      }
+  }
+
   void crf_model::initialize_state_weights(const utils::crf_sample_sequence & seq)
   {
+    resize_sequence_buffers(seq.vs.size());
+
     std::vector<double> powv(_num_classes);
 
     for(std::size_t i=0; i<seq.vs.size(); i++)
@@ -872,12 +888,6 @@ namespace andromeda_crf
 
   void crf_model::convert(const utils::crf_state_sequence& seq, utils::crf_sample_sequence& s1)
   {
-    if (seq.vs.size() >= MAX_LEN) {
-      LOG_S(ERROR) << "error: sequence is too long.";
-      return;
-
-    }
-
     if (seq.vs.size() == 0) {
       LOG_S(ERROR) << "warning: empty sentence" << std::endl;
       return;
@@ -1302,8 +1312,8 @@ namespace andromeda_crf
   void crf_model::decode_forward_backward(utils::crf_state_sequence & s0,
                                           std::vector< std::map<std::string, double> > & tagp)
   {
-    if (s0.vs.size() >= MAX_LEN) {
-      LOG_S(ERROR) << "error: sequence is too long." << std::endl;
+    if (s0.vs.empty()) {
+      tagp.clear();
       return;
     }
 
@@ -1358,8 +1368,7 @@ namespace andromeda_crf
   {
     //  num_tags = _num_classes;
 
-    if (s0.vs.size() >= MAX_LEN) {
-      LOG_S(ERROR) << "error: sequence is too long." << std::endl;
+    if (s0.vs.empty()) {
       return;
     }
 
@@ -1387,8 +1396,8 @@ namespace andromeda_crf
   {
     //  num_tags = _num_classes;
 
-    if (s0.vs.size() >= MAX_LEN) {
-      LOG_S(ERROR) << "error: sequence is too long." << std::endl;
+    if (s0.vs.empty()) {
+      sequences.clear();
       return;
     }
 
@@ -1699,6 +1708,8 @@ namespace andromeda_crf
 
   void crf_model::lookahead_initialize_state_weights(const utils::crf_sample_sequence & seq)
   {
+    resize_sequence_buffers(seq.vs.size());
+
     std::vector<double> powv(_num_classes);
 
     for(std::size_t i=0; i<seq.vs.size(); i++)
@@ -2091,9 +2102,8 @@ namespace andromeda_crf
 
   void crf_model::decode_lookahead(utils::crf_state_sequence& s0)
   {
-    if(s0.vs.size() >= MAX_LEN)
+    if(s0.vs.empty())
       {
-        LOG_S(ERROR) << "sequence is too long: " << MAX_LEN << " > " << s0.vs.size();
         return;
       }
 

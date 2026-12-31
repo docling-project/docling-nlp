@@ -3,13 +3,14 @@
 #ifndef ANDROMEDA_BASE_CRF_PREDICT_H_
 #define ANDROMEDA_BASE_CRF_PREDICT_H_
 
+#include <stdexcept>
+
 namespace andromeda_crf
 {
   class predicter
   {
   public:
 
-    const static inline std::size_t MAX_SEQUENCE_LEN = 990;
     const static inline double PROB_OUTPUT_THRESHOLD = 0.001;
 
     typedef andromeda_crf::utils::crf_token token_type;
@@ -126,18 +127,6 @@ namespace andromeda_crf
         LOG_S(WARNING) << "no tokens ...";
         return;
       }
-    else if(vt.size() > MAX_SEQUENCE_LEN)
-      {
-        LOG_S(WARNING) << "too many tokens [" << vt.size() << "]: "
-                       << "truncating to " << MAX_SEQUENCE_LEN;
-
-        while(vt.size()>MAX_SEQUENCE_LEN)
-          {
-            vt.pop_back();
-          }
-      }
-    else
-      {}
 
     //tabulate(vt);
 
@@ -146,6 +135,11 @@ namespace andromeda_crf
 
   void predicter::predict(std::vector<token_type>& vt)
   {
+    if(vt.empty())
+      {
+        return;
+      }
+
     std::vector<std::string> org_strs;
     {
       andromeda_crf::utils::parenthesis_converter paren_converter;
@@ -227,6 +221,12 @@ namespace andromeda_crf
 	}
 
       tagp.push_back(m2);
+
+      if(maxtag.empty())
+	{
+	  throw std::runtime_error(
+	      "CRF prediction produced an empty label at token index " + std::to_string(i));
+	}
 
       vt[i].pred_conf = maxp;
       vt[i].pred_label = maxtag;
